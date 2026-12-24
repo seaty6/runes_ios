@@ -4,9 +4,6 @@ import Foundation
 /// The switch-controls combo (`SwitchControls`) flips it; touching the cover on the
 /// app's screen (`regularControlsCover`) hands the band back. An app always starts with its own controls, and the choice ends with it.
 ///
-/// With the regular controls selected the app keeps running (reps count, timers run, the
-/// score stays) but takes no gestures, so every mapping is live again. Capture is left
-/// out: its one gesture is meant to work everywhere.
 @MainActor
 final class ControlSwitch: ObservableObject {
     static let shared = ControlSwitch()
@@ -43,10 +40,7 @@ final class ControlSwitch: ObservableObject {
         if let profile = MappingStore.shared.library.profiles.first(where: { $0.combos.contains { $0.steps == steps } }) {
             return "A spell in the \(profile.name) profile uses these steps. Choose another."
         }
-        let user: String? = WorkoutCommand.allCases.first { WorkoutStore.shared.controls.trigger(for: $0)?.steps == steps }.map { "Workouts uses this for “\($0.title)”." }
-            ?? CookCommand.allCases.first { CookStore.shared.controls.trigger(for: $0)?.steps == steps }.map { "Cook uses this for “\($0.title)”." }
-            ?? ScoreAction.all.first { ScoreStore.shared.controls.trigger(for: $0)?.steps == steps }.map { "Score uses this for “\($0.title)”." }
-            ?? (CaptureStore.shared.controls.trigger.steps == steps ? "Scribe uses this to record a note." : nil)
+        let user = ScoreAction.all.first { ScoreStore.shared.controls.trigger(for: $0)?.steps == steps }.map { "Score uses this for “\($0.title)”." }
         return user.map { "\($0) Choose another." }
     }
 
@@ -73,20 +67,16 @@ final class ControlSwitch: ObservableObject {
         applying = true
         defer { applying = false }
 
-        let workouts = WorkoutStore.shared, score = ScoreStore.shared, cook = CookStore.shared
-        // The order gestures are offered in: the first running app holds the combo.
-        let running: [RunesApp] = [workouts.run != nil ? .workouts : nil, score.game.live ? .score : nil,
-                                   cook.session != nil ? .cook : nil].compactMap { $0 }
+        let score = ScoreStore.shared
+        let running: [RunesApp] = score.game.live ? [.score] : []
         let mapping = SwitchControls.mapping(combo)
         let owner = mapping == nil ? nil : running.first
         let before = (app, regular)
         if owner == nil { regular = false }
         if owner != app { app = owner }
 
-        workouts.yielded = regular; score.yielded = regular; cook.yielded = regular
-        workouts.switchMapping = owner == .workouts && !regular ? mapping : nil
+        score.yielded = regular
         score.switchMapping = owner == .score && !regular ? mapping : nil
-        cook.switchMapping = owner == .cook && !regular ? mapping : nil
         MappingStore.shared.switchMapping = owner != nil && regular ? mapping : nil
 
         if before != (app, regular) || announce { onChange?(announce) }

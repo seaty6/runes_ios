@@ -23,7 +23,7 @@ final class SessionCore: @unchecked Sendable {
             do { try reconcileStreams() } catch { fail(error) }
         }
     }
-    /// The scope and workout recorder share one EMG request.
+    /// Only the live viewer requests EMG.
     private var localEMG = false
     /// Per connection: the EMG layout was read and validated.
     private var emgReady = false
@@ -34,8 +34,7 @@ final class SessionCore: @unchecked Sendable {
     private var emgBlocked: String?
     /// An unexpected EMG failure dropped the link once; never ask again this app run.
     private var emgHardBlocked = false
-    /// Every raw band sample (gyro, orientation, EMG, gesture) while streaming, for the Motion Lab.
-    var onRaw: ((RawSample) -> Void)?
+    var onEMG: (([UInt16]) -> Void)?
     var onEMGStatus: ((String) -> Void)?
     /// Orientation and gyroscope samples, whether they were started for the Mac or for this phone.
     var onMotion: ((RelayWire.Event.Kind, [Double]) -> Void)?
@@ -552,12 +551,11 @@ final class SessionCore: @unchecked Sendable {
             }
             feedbackInFlight = nil
             sendPendingHand(); sendNextPulse(); publish()
-        case .emg(let values, let sequence, let timestamp):
+        case .emg(let values, _, _):
             guard snapshot.state == .streaming else { return }
-            onRaw?(RawSample(kind: .emg, uptime: receipt.uptime, sequence: sequence, timestamp: timestamp, emg: values))
+            onEMG?(values)
         case .motion(let kind, let values, let sequence, let timestamp):
             guard snapshot.state == .streaming else { return }
-            onRaw?(RawSample(kind: kind == .gyro ? .gyro : .orientation, uptime: receipt.uptime, sequence: sequence, timestamp: timestamp, values: values))
             if dialOrientation && kind == .orientation { onDial?(values, receipt.uptime) }
             if localMotion { onMotion?(kind, values) }
             onRelayEvent?(RelayWire.Event(kind: kind, sequence: sequence, timestamp: timestamp,
@@ -568,8 +566,6 @@ final class SessionCore: @unchecked Sendable {
                 record("discontinuity", "\(event.stream.rawValue) gesture sequence changed from \(previous) to \(sequence); packet loss is not inferred.", receipt: receipt)
             }
             if snapshot.state == .streaming {
-                onRaw?(RawSample(kind: .gesture, uptime: receipt.uptime, sequence: sequence, timestamp: timestamp,
-                                 gesture: [finger, action, derived, synthetic ? 1 : 0]))
                 onRelayEvent?(RelayWire.Event(kind: .gesture, sequence: sequence, timestamp: timestamp,
                                               phoneUptime: receipt.uptime, phoneTime: receipt.wallTime,
                                               gesture: [finger, action, derived, synthetic ? 1 : 0]))

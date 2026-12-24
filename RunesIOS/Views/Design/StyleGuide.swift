@@ -93,7 +93,7 @@ struct StyleGuideGallery: View {
         Block {
             VStack(alignment: .leading, spacing: 14) {
                 specimen("Connected", .display, "display · 28 medium")
-                specimen("Workouts", .heading, "heading · 20 medium")
+                specimen("Score", .heading, "heading · 20 medium")
                 specimen("Your band is talking to your phone.", .bodyText, "bodyText · 15")
                 specimen("Pair another Mac", .label, "label · 14 medium")
                 specimen("A light tap when a gesture arrives.", .caption, "caption · 12")

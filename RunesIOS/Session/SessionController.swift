@@ -33,7 +33,7 @@ final class SessionController: ObservableObject {
     private let tapHaptic = UIImpactFeedbackGenerator(style: .light)
     private let holdHaptic = UIImpactFeedbackGenerator(style: .medium)
     private let swipeHaptic = UIImpactFeedbackGenerator(style: .soft)
-    private var motionDemand = (mappings: false, workout: false, cook: false, lab: false)
+    private var motionDemand = false
     /// Gestures each running app has taken; mappings that use any of them are off meanwhile.
     private var reservations: [RunesApp: Set<GestureKind>] = [:]
 
@@ -68,40 +68,26 @@ final class SessionController: ObservableObject {
         core.onRelayReady = { [weak relay] in relay?.setReady($0) }
         // Rotation and movement are detected on the transport queue; only detected steps hop to the main actor.
         let motion = MotionBox()
-        let feed = WorkoutStore.feed
         core.onMotion = { kind, values in
             let steps = kind == .orientation ? [motion.detector.orientation(values)].compactMap { $0 }
                       : kind == .gyro ? motion.detector.gyroscope(values) : []
-            // A running workout or recipe takes the motion its combos use; the rest goes to mappings.
             for step in steps {
                 Task { @MainActor in
                     let mappings = MappingStore.shared
-                    if mappings.paused || (!WorkoutStore.shared.consume(step) && !CookStore.shared.consume(step)) { mappings.receive(step) }
+                    mappings.receive(step)
                 }
             }
             // Air gestures trace the raw orientation.
             if kind == .orientation {
                 Task { @MainActor in
                     MappingStore.shared.orientation(values)
-                    WorkoutStore.shared.orientation(values)
-                    CookStore.shared.orientation(values)
                 }
             }
-            // Workout reps are counted here too, from the same raw samples.
-            if kind == .orientation || kind == .gyro,
-               feed.ingest(orientation: kind == .orientation, values, at: ProcessInfo.processInfo.systemUptime) {
-                Task { @MainActor in WorkoutStore.shared.rep() }
-            }
         }
-        // Combos and a running workout both ask for motion; the streams run while either does.
-        MappingStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand.mappings = on; self?.pushMotionDemand() }
-        WorkoutStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand.workout = on; self?.pushMotionDemand() }
-        CookStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand.cook = on; self?.pushMotionDemand() }
-        // Workout data: raw samples go straight to the recorder on the transport queue; EMG is shared with the live viewer.
-        WorkoutStore.shared.onTrace = { [weak self] trace in
-            MotionLab.shared.trace(trace, hand: self?.snapshot.hand, unit: WorkoutStore.shared.unit)
-        }
+        MappingStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand = on; self?.pushMotionDemand() }
         let scope = ScopeFeed()
+        core.onEMG = { values in scope.ingest(values) }
+        core.onEMGStatus = { text in Task { @MainActor in ScopeModel.shared.emgStatus = text } }
         Rotary.shared.onDemand = { [weak session] active in
             session?.transport.perform { [weak session] in session?.setDial(active) }
         }
@@ -110,64 +96,16 @@ final class SessionController: ObservableObject {
         }
         ScopeModel.shared.onChange = { [weak self] id in
             guard let self else { return }
-            let enabled = self.motionDemand.lab || id != nil
+            let enabled = id != nil
             self.core.transport.perform { [weak core = self.core] in
                 scope.select(id)
                 core?.setLocalEMG(enabled)
             }
         }
-        let recorder = MotionLab.recorder
-        core.onRaw = { sample in
-            recorder.ingest(sample)
-            // EMG streams while workout data records; it lets a set drop a rep moved without load.
-            if sample.kind == .emg { scope.ingest(sample.emg); feed.ingest(emg: sample.emg, at: sample.uptime) }
-        }
-        core.onEMGStatus = { text in Task { @MainActor in MotionLab.shared.emgStatus = text } }
-        MotionLab.shared.onDemand = { [weak self] on in
-            guard let self else { return }
-            self.motionDemand.lab = on; self.pushMotionDemand()
-            let enabled = on || ScopeModel.shared.generation != nil
-            self.core.transport.perform { [weak core = self.core] in core?.setLocalEMG(enabled) }
-        }
-        WorkoutStore.shared.onActivity = { [weak self] state, alert in self?.live.show(workout: state, alert: alert) }
-        WorkoutStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .workouts) }
         ScoreAudio.shared.onBandBuzz = { [core] buzz in core.transport.perform { core.buzzBand(buzz) } }
         relay.onBuzz = { [core] buzz in core.transport.perform { core.buzzBand(buzz) } }
-        AlarmStore.shared.onBuzz = { [core] pulses, name in core.transport.perform { core.buzzBand(pulses: pulses, name: name) } }
-        WorkoutStore.shared.onSound = { voice, volume in ScoreAudio.shared.cue(voice, volume: volume) }
-        WorkoutStore.shared.onSoundsLive = { ScoreAudio.shared.setLive($0, for: "workout") }
         ScoreStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .score) }
-        CookStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .cook) }
-        CookStore.shared.onActivity = { [weak self] state, alert in self?.live.show(cook: state, alert: alert) }
-        AlarmStore.shared.onActivity = { [weak self] state, alert in self?.live.show(alarm: state, alert: alert) }
-        CookStore.shared.onCue = { cue in
-            let (voice, pitch): (SoundVoice, Double) = switch cue {
-            case .step: (.tick, 392)
-            case .start: (.pip, 523)
-            case .pause: (.soft, 330)
-            case .extend: (.pip, 659)
-            case .stop: (.soft, 392)
-            case .reset: (.tap, 262)
-            case .select: (.tick, 523)
-            case .ring: (.bell, 784)
-            case .finish: (.resolve, 392)
-            case .nothing: (.tap, 196)
-            }
-            ScoreAudio.shared.preview(voice, pitch: pitch, volume: 0.9)
-        }
-        CaptureStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .capture) }
-        CaptureStore.shared.onActivity = { [weak self] in self?.live.show(capture: $0) }
         ReelsStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .reels) }
-        AlarmStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .alarm) }
-        // Capture plays its own cues while its microphone is open; these are the rest.
-        CaptureStore.shared.onCue = { cue in
-            let (voice, pitch): (SoundVoice, Double) = switch cue {
-            case .start: (.pip, 659)
-            case .saved: (.resolve, 523)
-            case .discarded: (.tap, 196)
-            }
-            ScoreAudio.shared.preview(voice, pitch: pitch, volume: 0.6)
-        }
         ScoreStore.shared.onActivity = { [weak self] state, alert in self?.live.show(score: state, alert: alert) }
         ScoreStore.shared.onCue = { ScoreAudio.shared.play($0, with: ScoreStore.shared.controls.sounds) }
         ScoreStore.shared.onLive = { ScoreAudio.shared.setLive($0) }
@@ -221,7 +159,7 @@ final class SessionController: ObservableObject {
     }
 
     private func pushMotionDemand() {
-        let on = motionDemand.mappings || motionDemand.workout || motionDemand.cook || motionDemand.lab
+        let on = motionDemand
         core.transport.perform { [weak core] in core?.setLocalMotion(on) }
     }
 
@@ -248,13 +186,9 @@ final class SessionController: ObservableObject {
             for task in pairTasks.values { task.cancel() }; pairTasks.removeAll()
         }
         if let level = state.battery, level != previousBattery { BatteryAlerts.observe(level) }
-        AlarmStore.shared.bandReady = state.state == .streaming
     }
     /// Runs gesture mappings, then one haptic per physical gesture; the end of a hold is silent.
     private func react(to gesture: BandGesture) {
-        // Mappings and workouts run in the background too, so they come before the foreground check.
-        // A running app's control gestures don't also run mappings: a workout, a live game,
-        // a recipe being cooked, or Capture waiting for a hold.
         // While an editor listens for steps (`paused`), gestures reach it and nothing else.
         if Rotary.shared.held && (MappingStore.shared.paused || gesture.kind == .holdEnded) {
             if MappingStore.shared.paused { Rotary.shared.cancel() }
@@ -262,8 +196,7 @@ final class SessionController: ObservableObject {
         }
         if MappingStore.shared.paused {
             MappingStore.shared.receive(gesture)
-        } else if !AlarmStore.shared.consume(gesture), !WorkoutStore.shared.consume(gesture), !ScoreStore.shared.consume(gesture),
-                  !CookStore.shared.consume(gesture), !CaptureStore.shared.consume(gesture),
+        } else if !ScoreStore.shared.consume(gesture),
                   !ReelsStore.shared.consume(gesture),
                   !Rotary.shared.consume(gesture, left: snapshot.hand == .left) { MappingStore.shared.receive(gesture) }
         guard foreground, UserDefaults.standard.object(forKey: Preferences.haptics) as? Bool ?? true else { return }

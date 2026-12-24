@@ -53,32 +53,6 @@ enum PreviewFixtures {
     static let advanced = AdvancedValues(relayStatus: mac, events: events, eventCount: 14, canImportMacSetup: false)
 }
 
-extension PreviewFixtures {
-    /// A workout two sets in, counting the third or waiting for it.
-    @MainActor static func workouts(running: Bool, counting: Bool = true) -> WorkoutStore {
-        var run = WorkoutRun(plan: WorkoutPlan.sample)
-        run.apply(.start); for _ in 0..<12 { run.rep() }; run.apply(.stop)
-        run.apply(.start); for _ in 0..<10 { run.rep() }; run.apply(.stop)
-        if counting { run.apply(.start); for _ in 0..<7 { run.rep() } }
-        // Push today, legs three days ago, pull six days ago, and older weeks for the journal.
-        func done(_ plan: WorkoutPlan, daysAgo: Int, bump: Double = 0) -> WorkoutRecord {
-            let start = Date().addingTimeInterval(-Double(daysAgo) * 86_400 - 3_600)
-            var r = WorkoutRun(plan: plan, at: start)
-            var t = start
-            while r.phase != .finished {
-                r.apply(.start, at: t); t.addTimeInterval(45); r.apply(.stop, at: t); t.addTimeInterval(90)
-            }
-            var record = WorkoutRecord(name: plan.name, planID: plan.id, started: start, ended: t, sets: r.logs)
-            record.sets = record.sets.map { var log = $0; log.slot.weight = (log.slot.weight ?? 20) + bump; return log }
-            return record
-        }
-        let split = WorkoutPlan.starterSplit
-        var history: [WorkoutRecord] = [done(split[0], daysAgo: 0, bump: 10), done(split[2], daysAgo: 3, bump: 10), done(split[1], daysAgo: 6, bump: 7.5)]
-        for week in 1...5 { history.append(done(split[week % 3], daysAgo: 6 + week * 7, bump: 10 - Double(week) * 2.5)) }
-        return WorkoutStore(preview: split + [WorkoutPlan.sample], run: running ? run : nil, history: history)
-    }
-}
-
 /// Renders one fixed screen by name; used for screenshots with RUNES_SNAPSHOT=<name>.
 struct SnapshotGallery: View {
     let name: String
@@ -107,10 +81,6 @@ struct SnapshotGallery: View {
             NavigationStack { MappingEditor(store: PreviewFixtures.mappingsWithFocusOff, mappingID: "combo-a", title: "Focus") }
         } else if name == "mapping-new" {
             NavigationStack { MappingEditor(store: PreviewFixtures.mappings, mappingID: "combo-new", title: "Spell 3") }
-        } else if name == "trigger-gesture" {
-            TriggerSheet(title: "Start set", caption: "Begins the set. Reps are counted for exercises the band can follow.",
-                         rules: .gesture(WorkoutControls.choices), steps: [ComboStep(.doubleTapIndex)],
-                         taken: [.doubleTapMiddle, .swipeLeft, .swipeRight], feed: PreviewFixtures.mappings) { _, _ in }
         } else if name == "trigger-combo" || name == "trigger-empty" {
             TriggerSheet(title: "Add a point", caption: "To the selected player.",
                          rules: .gestureOrCombo(ScoreTrigger.singleChoices, next: ScoreTrigger.comboChoices, allowsNone: true),
@@ -118,61 +88,11 @@ struct SnapshotGallery: View {
                          taken: [.holdIndex, .swipeLeft, .swipeRight], feed: PreviewFixtures.mappings,
                          note: { _ in "Next player uses this; they’ll swap." }) { _, _ in }
         } else if name == "applications" {
-            ApplicationsScreen(workouts: PreviewFixtures.workouts(running: false), scores: ScoreStore(preview: PreviewFixtures.score(7, 4)),
-                               cook: PreviewFixtures.cook(), capture: PreviewFixtures.capture())
+            ApplicationsScreen(scores: ScoreStore(preview: PreviewFixtures.score(7, 4)))
         } else if name == "reels" {
             NavigationStack { ReelsScreen(store: .shared) }
         } else if name == "reels-settings" {
             ReelsSettingsScreen(store: .shared)
-        } else if name == "cook" {
-            NavigationStack { CookScreen(store: PreviewFixtures.cook(), path: .constant([])) }
-        } else if name == "recipe" {
-            NavigationStack { RecipeScreen(store: PreviewFixtures.cook(), recipeID: Recipe.starter.id, path: .constant([])) }
-        } else if name == "recipe-editor" || name == "recipe-new" {
-            RecipeEditor(store: PreviewFixtures.cook(), recipe: name == "recipe-editor" ? .starter : nil) { _ in }
-        } else if ["cooking", "cooking-first", "cooking-ringing", "cooking-done"].contains(name) {
-            let store = name == "cooking-first" ? PreviewFixtures.cook(step: 0) : name == "cooking-ringing" ? PreviewFixtures.cook(step: 1, ringing: true)
-                : PreviewFixtures.cook(finished: name == "cooking-done")
-            NavigationStack { CookingScreen(store: store) }
-        } else if name == "cooking-two" || name == "cooking-two-ringing" {
-            NavigationStack { CookingScreen(store: PreviewFixtures.cookTwo(ringing: name == "cooking-two-ringing")) }
-        } else if name == "cook-ingredients" {
-            IngredientsSheet(session: PreviewFixtures.cook().session!) { _ in }
-        } else if name == "cook-settings" {
-            CookSettingsScreen(store: PreviewFixtures.cook())
-        } else if ["capture", "capture-recording", "capture-empty", "capture-pocket"].contains(name) {
-            let store = PreviewFixtures.capture(recording: name == "capture-recording", listening: name == "capture-recording" || name == "capture-pocket",
-                                                empty: name == "capture-empty")
-            NavigationStack { CaptureScreen(store: store, path: .constant([])) }
-        } else if name == "capture-scroll" {
-            NavigationStack { CaptureScreen(store: PreviewFixtures.capture(), path: .constant([]), scrollID: "scroll-home") }
-        } else if name == "capture-loose" {
-            NavigationStack { CaptureScreen(store: PreviewFixtures.capture(noScrolls: true), path: .constant([])) }
-        } else if name == "capture-new-scroll" {
-            ScrollEditor(mode: .new, scribe: true) { _, _, _ in }
-        } else if name == "capture-runes" {
-            ScrollEditor(mode: .edit(PreviewFixtures.scrolls[1]), scribe: true) { _, _, _ in }
-        } else if name == "capture-note" {
-            NavigationStack { NoteScreen(store: PreviewFixtures.capture(), noteID: "note-34") }
-        } else if name == "activity-capture" {
-            // Raises the Live Activity as a recording would; lock the phone to see it.
-            Text("Recording activity raised").task {
-                let live = LiveActivityController()
-                live.show(capture: CaptureActivityState(since: Date().addingTimeInterval(-14),
-                                                        words: CaptureRules.latest("Ask Maya whether the relay test can move to Thursday, and send her the locked-phone numbers first")))
-                try? await Task.sleep(for: .seconds(600))
-                _ = live
-            }
-        } else if name == "capture-note-empty" || name == "capture-note-styled" {
-            NavigationStack { NoteScreen(store: PreviewFixtures.formatted(empty: name == "capture-note-empty"), noteID: "note-34") }
-        } else if name == "capture-note-loose" {
-            NavigationStack { NoteScreen(store: PreviewFixtures.capture(), noteID: "note-1800") }
-        } else if name == "capture-settings" {
-            CaptureSettingsScreen(store: PreviewFixtures.capture())
-        } else if name == "capture-trigger" {
-            CaptureTriggerSheet(store: PreviewFixtures.capture())
-        } else if name == "capture-combo" {
-            NavigationStack { CaptureScreen(store: PreviewFixtures.capture(empty: true, trigger: CaptureTrigger(steps: [ComboStep(.swipeUp), ComboStep(.doubleTapIndex)])), path: .constant([])) }
         } else if ["score", "score-idle", "score-three", "score-all"].contains(name) {
             // One player full screen while a game is live; "score-all" and an idle game show everyone.
             let game = name == "score" ? PreviewFixtures.score(7, 4) : name == "score-idle" ? PreviewFixtures.score(0, 0, live: false)
@@ -193,32 +113,6 @@ struct SnapshotGallery: View {
                 return c
             }()
             ScoreSettingsScreen(store: ScoreStore(preview: PreviewFixtures.score(7, 4, 11), controls: controls))
-        } else if name == "workouts" {
-            NavigationStack { WorkoutsScreen(store: PreviewFixtures.workouts(running: false), path: .constant([])) }
-        } else if name == "muscle-history" {
-            let store = PreviewFixtures.workouts(running: false)
-            MuscleHistorySheet(title: "Chest", weeks: store.weeklySets(.chest), daysSince: store.daysSince(.chest))
-        } else if name == "exercise-picker" {
-            ExercisePicker(selected: .bicepCurl) { _ in }
-        } else if name == "workout-settings" {
-            WorkoutSettingsScreen(store: PreviewFixtures.workouts(running: false))
-        } else if name == "workout-editor" {
-            NavigationStack { WorkoutEditor(store: PreviewFixtures.workouts(running: false), planID: WorkoutPlan.starterSplit[2].id) }
-        } else if name == "workout-active" || name == "workout-waiting" {
-            NavigationStack { ActiveWorkoutScreen(store: PreviewFixtures.workouts(running: true, counting: name == "workout-active")) }
-        } else if name == "workout-combo" {
-            // A combo on a command shows how it reads while a workout runs.
-            let store = PreviewFixtures.workouts(running: true)
-            let _ = store.setTrigger(CommandTrigger(steps: [.holdIndex, .swipeUp, .releaseIndex].steps), for: .stop)
-            NavigationStack { ActiveWorkoutScreen(store: store) }
-        } else if name == "cooking-combo" {
-            let store = PreviewFixtures.cook(step: 1, ringing: true)
-            let _ = store.setTrigger(CommandTrigger(steps: [.swipeUp, .swipeUp].steps), for: .addMinute)
-            NavigationStack { CookingScreen(store: store) }
-        } else if name == "cook-trigger-motion" {
-            TriggerSheet(title: "Next step", caption: "After the last step, finishes the recipe.", rules: CommandTrigger.rules,
-                         steps: [ComboStep(.holdIndex), .movement(.z), ComboStep(.releaseIndex)],
-                         note: { _ in "Rotation, movement and air gestures keep the band’s motion sensors on while you cook, which uses more battery." }) { _, _ in }
         } else if name == "advanced" {
             NavigationStack { AdvancedView(values: PreviewFixtures.advanced) }
         } else {

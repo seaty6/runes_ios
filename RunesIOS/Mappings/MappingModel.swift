@@ -263,13 +263,9 @@ enum MappingAction: Codable, Hashable, Sendable {
     case changeProfile(String)
     case moveProfile(ProfileDirection)
     case spotify(SpotifyCommand)
-    /// Starts a Capture voice note, or saves the one being recorded.
-    case capture
-    /// The same, keeping the note in one Scribe set (its id).
-    case captureInto(String)
 
     enum Kind: String, CaseIterable, Identifiable, Sendable {
-        case runShortcut, openURL, spotify, capture, captureInto, apiCall, notify, copyText, haptic, wait, changeProfile, moveProfile
+        case runShortcut, openURL, spotify, apiCall, notify, copyText, haptic, wait, changeProfile, moveProfile
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -283,13 +279,11 @@ enum MappingAction: Codable, Hashable, Sendable {
             case .changeProfile: "Switch to profile"
             case .moveProfile: "Next or previous profile"
             case .spotify: "Control Spotify"
-            case .capture: "Record a Scribe note"
-            case .captureInto: "Record into a Scribe set"
             }
         }
         var group: String {
             switch self {
-            case .runShortcut, .openURL, .spotify, .capture, .captureInto: "Apps"
+            case .runShortcut, .openURL, .spotify: "Apps"
             case .apiCall, .notify, .copyText: "Send"
             case .haptic, .wait: "Feedback & timing"
             case .changeProfile, .moveProfile: "Profiles"
@@ -309,8 +303,6 @@ enum MappingAction: Codable, Hashable, Sendable {
             case .changeProfile: .changeProfile("")
             case .moveProfile: .moveProfile(.down)
             case .spotify: .spotify(.playPause)
-            case .capture: .capture
-            case .captureInto: .captureInto("")
             }
         }
     }
@@ -327,8 +319,6 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .changeProfile: .changeProfile
         case .moveProfile: .moveProfile
         case .spotify: .spotify
-        case .capture: .capture
-        case .captureInto: .captureInto
         }
     }
 
@@ -344,13 +334,9 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .changeProfile(let id): return "Switch to \(profiles.first { $0.id == id }?.name ?? "a profile")"
         case .moveProfile(let direction): return direction == .down ? "Next profile" : "Previous profile"
         case .spotify(let command): return "Spotify: \(command.title)"
-        case .capture: return "Scribe: record or save a note"
-        case .captureInto(let id): return "Scribe: record into \(Self.setNames[id] ?? "a set")"
         }
     }
 
-    /// Scribe's set names by id, kept current by Scribe, so labels can name the set.
-    nonisolated(unsafe) static var setNames: [String: String] = [:]
 
     private static func host(_ text: String) -> String {
         if let url = URL(string: text), let host = url.host(), !host.isEmpty { return host }
@@ -375,8 +361,7 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .copyText(let text): return text.isEmpty ? "Enter the text to copy." : nil
         case .wait(let ms): return (50...30_000).contains(ms) ? nil : "Wait 0.05–30 seconds."
         case .changeProfile(let id): return id.isEmpty ? "Choose a profile." : nil
-        case .captureInto(let id): return id.isEmpty ? "Choose a set." : nil
-        case .haptic, .moveProfile, .spotify, .capture: return nil
+        case .haptic, .moveProfile, .spotify: return nil
         }
     }
 }

@@ -23,12 +23,12 @@ To try this safely, create a Shortcut that shows Shortcut Input. Test first with
 
 ## Power and diagnostics
 
-The dial is opt-in. Its orientation request lasts only for a pinch, capped at 12 seconds. Other motion combos, workouts, or Mac relay subscribers can independently request streams. For lowest demand leave only tap, swipe and hold mappings active. Workouts in upstream Runes can record raw EMG during the workout.
+The dial is opt-in. Its orientation request lasts only for a pinch, capped at 12 seconds. Other motion combos or Mac relay subscribers can independently request streams. For lowest demand leave only tap, swipe and hold mappings active.
 
-**Settings → Raw EMG → Start live EMG** requests all eight channels for at most two minutes. It displays the latest half-second and does not write data. Each trace is centered at its own mean. Stop, leave the view, lock, or disconnect to release the viewer request. Existing workout recordings continue separately.
+**Settings → Raw EMG → Start live EMG** requests all eight channels for at most two minutes. It displays the latest half-second and does not write data. Each trace is centered at its own mean. Stop, leave the view, lock, or disconnect to release the viewer request.
 
 ## Build and verify
 
 Run Tools/check-dial.sh with Swift available. On Mac use Tools/build-personal.sh with TEAM, DEVICE and BUNDLE in the environment. Keep BUNDLE stable across updates. The script runs synthetic tests and builds a signed Release app and extension with automatic provisioning. It checks both signatures, bundle IDs and device profiles, then archives build/Runes.ipa. Pass --install to deploy and launch the same app.
 
-On hardware, test a stationary pinch, both directions, reversal, a lost release, foreground and locked Shortcuts, a disconnect and reconnect, and EMG start and stop without a workout. Verify that the Linux host can reconnect after disconnecting the phone.
+On hardware, test a stationary pinch, both directions, reversal, a lost release, foreground and locked Shortcuts, a disconnect and reconnect, and EMG start and stop. Verify that the Linux host can reconnect after disconnecting the phone.

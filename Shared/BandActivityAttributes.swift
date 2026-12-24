@@ -12,62 +12,9 @@ struct BandActivityAttributes: ActivityAttributes {
         var macConnected: Bool = false
         /// Icon key of the active mapping profile (ProfileIcon.swift); the Runes mark when nil.
         var profileIcon: String? = nil
-        /// Present while a workout runs; the Lock Screen then shows it instead of the band status.
-        var workout: WorkoutActivityState? = nil
-        /// Present while a game is being scored; shown when no workout is running.
         var score: ScoreActivityState? = nil
-        /// Present while a recipe is being cooked; shown when no workout or game is.
-        var cook: CookActivityState? = nil
-        /// Present while an alarm rings or is snoozed (shown over everything), or is set.
-        var alarm: AlarmActivityState? = nil
-        /// Present while Capture records; shown over everything but a ringing alarm.
-        var capture: CaptureActivityState? = nil
     }
     let startedAt: Date
-}
-
-/// A recording under way: since when, and the words heard so far.
-struct CaptureActivityState: Codable, Hashable {
-    var since: Date
-    /// The latest words, a couple of lines' worth; empty until some are heard.
-    var words: String = ""
-}
-
-/// A recipe being cooked: which step, and its timers. Nothing else: the step's words
-/// are on the cooking screen. Timers carry their end time, so the Lock Screen counts by
-/// itself between updates.
-struct CookActivityState: Codable, Hashable {
-    /// "Step 3 of 8", or "Done".
-    var position: String
-    var step: Int
-    var count: Int
-    /// Counting, paused or up, the one with least time left first.
-    var timers: [CookActivityTimer] = []
-    var finished = false
-}
-
-struct CookActivityTimer: Codable, Hashable, Identifiable {
-    var id: String
-    var end: Date
-    /// Its whole length in seconds, so a circle can show how far through it is.
-    var total: Int = 0
-    var ringing = false
-    /// Seconds left while paused; the time then stands still.
-    var remaining: Int? = nil
-}
-
-/// The current alarm: ringing, snoozed until a time, or set for a time.
-struct AlarmActivityState: Codable, Hashable {
-    enum Phase: String, Codable, Hashable { case set, ringing, snoozed }
-    var phase: Phase
-    /// The label, or the vibration style when it has none.
-    var title: String
-    /// When it rings next, or when the snooze ends; nil while ringing.
-    var at: Date?
-    /// Whether a tap while ringing snoozes it; when it can't, opening the activity stops it.
-    var canSnooze: Bool
-    /// Rings within the next day; a far-off alarm leaves the band status in front.
-    var soon: Bool { phase != .set || (at.map { $0.timeIntervalSinceNow < 24 * 3600 } ?? false) }
 }
 
 /// A title and a line for a Live Activity alert, which lights the Lock Screen with a sound.
@@ -106,24 +53,4 @@ enum ScoreTint {
     private static let inks: [UInt32] = [0x1F0600, 0xF3F5FF, 0x141A00, 0x150A33, 0x211500, 0x00201B]
     static func fill(_ tint: Int) -> Color { rgb(fills[abs(tint) % fills.count]) }
     static func ink(_ tint: Int) -> Color { rgb(inks[abs(tint) % inks.count]) }
-}
-
-/// Ready-to-show workout text, written by the app so the widget only lays it out.
-struct WorkoutActivityState: Codable, Hashable {
-    /// Exercise for the current set, or "Workout done".
-    var title: String
-    /// "Set 2 of 3 · 12 reps".
-    var detail: String
-    /// "Double tap index to start" or "Counting".
-    var status: String
-    var isCounting: Bool
-    /// Reps so far in the set being counted.
-    var reps: Int
-    /// "Bicep curl, set 1: 12 reps".
-    var last: String?
-    /// "Next: Lateral raise, set 1 of 3".
-    var next: String?
-    var finished: Bool
-    /// The current exercise's group, drawn as its muscle glyph; nil once the workout is done.
-    var group: ExerciseGroup? = nil
 }

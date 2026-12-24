@@ -7,7 +7,7 @@ struct RootView: View {
     @State private var showMappings = false
     @State private var showApplications = false
     /// The app shown full screen, kept while its cover slides away so it doesn't go blank.
-    @State private var openedApp: RunesApp = .workouts
+    @State private var openedApp: RunesApp = .score
     /// The screens it opens at, and a new value each time it is opened afresh.
     @State private var openedPath: [AppRoute] = []
     @State private var opening = UUID()
@@ -17,7 +17,6 @@ struct RootView: View {
     @State private var showSetup = false
     @State private var restartBandSetup: UUID?
     @ObservedObject private var links = AppLinkRouter.shared
-    @ObservedObject private var alarms = AlarmStore.shared
 
     private var status: BandStatus {
         BandStatus(controller.snapshot, setupComplete: controller.setupComplete, relayStatus: controller.relayStatus)
@@ -39,7 +38,6 @@ struct RootView: View {
             }
         }
         .animation(.entrance, value: controller.setupComplete)
-        .overlay { if alarms.ringing != nil { AlarmRingingView(store: alarms).transition(.opacity) } }
         .fullScreenCover(isPresented: $showSettings, onDismiss: {
             if let band = restartBandSetup {
                 restartBandSetup = nil; queuedApp = nil
@@ -54,11 +52,11 @@ struct RootView: View {
             MappingsScreen(store: .shared, done: { showMappings = false })
         }
         .fullScreenCover(isPresented: $showApplications, onDismiss: showQueuedApp) {
-            ApplicationsScreen(workouts: .shared, done: { showApplications = false })
+            ApplicationsScreen(done: { showApplications = false })
         }
         .fullScreenCover(isPresented: $showApp) {
             // A link can swap the app while it is up; the new id starts it from its first screen.
-            ApplicationsScreen(workouts: .shared, initialPath: openedPath, done: { showApp = false })
+            ApplicationsScreen(initialPath: openedPath, done: { showApp = false })
                 .id(opening)
         }
         .sheet(item: Binding(get: { controller.loginRequest }, set: { if $0 == nil { controller.loginSheetDismissed() } }),

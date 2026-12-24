@@ -3,17 +3,13 @@ import SwiftUI
 import WidgetKit
 
 // Home Screen widgets that open a Runes app: a small one for one app and a medium one
-// for up to four, each chosen when the widget is edited. A tap opens `runes://app/<id>`,
+// for up to two, each chosen when the widget is edited. A tap opens `runes://app/<id>`,
 // which `RootView` turns into that app's screen.
 
 extension AppLink: AppEnum {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "App"
     static let caseDisplayRepresentations: [AppLink: DisplayRepresentation] = [
-        .workouts: "Workouts",
         .score: "Score",
-        .cook: "Cook",
-        .capture: "Scribe",
-        .alarm: "Alarm",
         .reels: "Reels",
     ]
 }
@@ -24,7 +20,7 @@ struct OneAppIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Runes app"
     static let description = IntentDescription("Opens one of your Runes apps.")
 
-    @Parameter(title: "App", default: .workouts)
+    @Parameter(title: "App", default: .reels)
     var app: AppLink
 
     init() {}
@@ -33,25 +29,21 @@ struct OneAppIntent: WidgetConfigurationIntent {
 
 struct FourAppsIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Runes apps"
-    static let description = IntentDescription("Opens up to four of your Runes apps.")
+    static let description = IntentDescription("Opens up to two of your Runes apps.")
 
-    @Parameter(title: "First", default: .workouts) var first: AppLink?
+    @Parameter(title: "First", default: .reels) var first: AppLink?
     @Parameter(title: "Second", default: .score) var second: AppLink?
-    @Parameter(title: "Third", default: .cook) var third: AppLink?
-    @Parameter(title: "Fourth", default: .capture) var fourth: AppLink?
 
     init() {}
     init(_ apps: [AppLink?]) {
         first = apps.count > 0 ? apps[0] : nil
         second = apps.count > 1 ? apps[1] : nil
-        third = apps.count > 2 ? apps[2] : nil
-        fourth = apps.count > 3 ? apps[3] : nil
     }
 
     /// The chosen apps in order, each once; empty slots are skipped.
     var apps: [AppLink] {
         var seen: [AppLink] = []
-        for app in [first, second, third, fourth].compactMap({ $0 }) where !seen.contains(app) { seen.append(app) }
+        for app in [first, second].compactMap({ $0 }) where !seen.contains(app) { seen.append(app) }
         return seen
     }
 }
@@ -65,7 +57,7 @@ struct AppsEntry: TimelineEntry {
 
 /// The widgets show no live state, so each needs one entry, kept until it is edited.
 struct OneAppProvider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> AppsEntry { AppsEntry(date: .now, apps: [.workouts]) }
+    func placeholder(in context: Context) -> AppsEntry { AppsEntry(date: .now, apps: [.reels]) }
     func snapshot(for configuration: OneAppIntent, in context: Context) async -> AppsEntry {
         AppsEntry(date: .now, apps: [configuration.app])
     }
@@ -75,7 +67,7 @@ struct OneAppProvider: AppIntentTimelineProvider {
 }
 
 struct FourAppsProvider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> AppsEntry { AppsEntry(date: .now, apps: Array(AppLink.allCases.prefix(4))) }
+    func placeholder(in context: Context) -> AppsEntry { AppsEntry(date: .now, apps: Array(AppLink.allCases.prefix(2))) }
     func snapshot(for configuration: FourAppsIntent, in context: Context) async -> AppsEntry {
         AppsEntry(date: .now, apps: configuration.apps)
     }
@@ -89,7 +81,7 @@ struct FourAppsProvider: AppIntentTimelineProvider {
 struct OneAppWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "com.runes.widget.app", intent: OneAppIntent.self, provider: OneAppProvider()) { entry in
-            OneAppView(app: entry.apps.first ?? .workouts)
+            OneAppView(app: entry.apps.first ?? .reels)
                 .containerBackground(for: .widget) { Color(.systemBackground) }
         }
         .configurationDisplayName("Runes app")
@@ -105,7 +97,7 @@ struct FourAppsWidget: Widget {
                 .containerBackground(for: .widget) { Color(.systemBackground) }
         }
         .configurationDisplayName("Runes apps")
-        .description("Opens up to four Runes apps. Touch and hold the widget to choose them.")
+        .description("Opens up to two Runes apps. Touch and hold the widget to choose them.")
         .supportedFamilies([.systemMedium])
     }
 }
@@ -191,12 +183,12 @@ struct FourAppsView: View {
 #Preview("One app", as: .systemSmall) {
     OneAppWidget()
 } timeline: {
-    AppsEntry(date: .now, apps: [.cook])
+    AppsEntry(date: .now, apps: [.reels])
 }
 
 #Preview("Four apps", as: .systemMedium) {
     FourAppsWidget()
 } timeline: {
     AppsEntry(date: .now, apps: AppLink.allCases)
-    AppsEntry(date: .now, apps: [.score, .capture])
+    AppsEntry(date: .now, apps: [.score, .reels])
 }

@@ -235,31 +235,16 @@ private struct RingButtonStyle: ButtonStyle {
 
 /// The band-driven applications.
 enum RunesApp: String, CaseIterable, Identifiable {
-    case workouts, score, cook, capture, alarm, reels
+    case score, reels
     var id: String { rawValue }
-    var title: String { switch self { case .workouts: "Workouts"; case .score: "Score"; case .cook: "Cook"; case .capture: "Scribe"; case .alarm: "Alarm"; case .reels: "Reels" } }
-    var icon: Lucide { switch self { case .workouts: .dumbbell; case .score: .gamepad2; case .cook: .chefHat; case .capture: .mic; case .alarm: .bellRing; case .reels: .video } }
-    var route: AppRoute { switch self { case .workouts: .workouts; case .score: .score; case .cook: .cook; case .capture: .capture; case .alarm: .alarm; case .reels: .reels } }
-    /// The screens down to what is running in the app, or just its first screen when nothing is.
-    @MainActor var runningPath: [AppRoute] {
-        switch self {
-        case .workouts: WorkoutStore.shared.run != nil ? [.workouts, .activeWorkout] : [.workouts]
-        case .cook: CookStore.shared.session != nil ? [.cook, .cooking] : [.cook]
-        default: [route]
-        }
-    }
+    var title: String { self == .score ? "Score" : "Reels" }
+    var icon: Lucide { self == .score ? .gamepad2 : .video }
+    var route: AppRoute { self == .score ? .score : .reels }
+    var runningPath: [AppRoute] { [route] }
 }
 
-/// An application's icon: a Lucide glyph, or for Scribe the voice rune.
 struct AppIcon: View {
     let app: RunesApp
     var size: CGFloat = 22
-
-    var body: some View {
-        if app == .capture {
-            IconStroke(path: InscriptionRune.voice.path).frame(width: size, height: size).accessibilityHidden(true)
-        } else {
-            LucideIcon(app.icon, size: size)
-        }
-    }
+    var body: some View { LucideIcon(app.icon, size: size) }
 }

@@ -295,11 +295,6 @@ extension NumberChip {
         self.init(value: Binding(get: { Double(int.wrappedValue) }, set: { int.wrappedValue = Int($0) }),
                   range: Double(range.lowerBound)...Double(range.upperBound), step: Double(step), unit: unit, label: label)
     }
-    /// For an optional weight, where zero means none.
-    init(weight: Binding<Double?>, unit: WeightUnit) {
-        self.init(value: Binding(get: { weight.wrappedValue ?? 0 }, set: { weight.wrappedValue = $0 > 0 ? $0 : nil }),
-                  range: WorkoutItem.weightRange, step: unit.step, decimals: true, unit: unit.title, zeroText: "No weight", label: "Weight")
-    }
 }
 
 /// Hides the keyboard: the Done button above it.

@@ -63,10 +63,30 @@ final class MappingStore: ObservableObject {
         return URLSession(configuration: configuration)
     }()
 
+    // Preserve other gesture actions in profiles saved before Scribe was removed.
+    static func migrate(_ data: Data) -> Data {
+        guard var library = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var profiles = library["profiles"] as? [[String: Any]] else { return data }
+        for i in profiles.indices {
+            guard var mappings = profiles[i]["mappings"] as? [[String: Any]] else { continue }
+            for j in mappings.indices {
+                guard let actions = mappings[j]["actions"] as? [[String: Any]] else { continue }
+                let kept = actions.filter { $0["capture"] == nil && $0["captureInto"] == nil }
+                if kept.count != actions.count {
+                    mappings[j]["actions"] = kept
+                    if kept.isEmpty { mappings[j]["enabled"] = false }
+                }
+            }
+            profiles[i]["mappings"] = mappings
+        }
+        library["profiles"] = profiles
+        return (try? JSONSerialization.data(withJSONObject: library)) ?? data
+    }
+
     private init() {
         var saved = MappingLibrary.initial
         if let data = UserDefaults.standard.data(forKey: Self.key),
-           let decoded = try? JSONDecoder().decode(MappingLibrary.self, from: data) { saved = decoded.normalized() }
+           let decoded = try? JSONDecoder().decode(MappingLibrary.self, from: Self.migrate(data)) { saved = decoded.normalized() }
         library = saved
         engine.configure(saved.active.mappings)
     }
@@ -280,11 +300,6 @@ final class MappingStore: ObservableObject {
             let task = UIApplication.shared.beginBackgroundTask(withName: "Spotify")
             defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
             do { try await SpotifyClient.shared.perform(command) } catch { return false }
-        case .capture:
-            // A gesture that ends with a finger held records until that finger lets go.
-            CaptureStore.shared.toggle(endingOn: mapping?.endingRelease)
-        case .captureInto(let set):
-            CaptureStore.shared.toggle(endingOn: mapping?.endingRelease, into: set)
         case .moveProfile(let direction):
             guard let i = library.profiles.firstIndex(where: { $0.id == library.activeID }) else { return true }
             let next = max(0, min(library.profiles.count - 1, i + (direction == .up ? -1 : 1)))

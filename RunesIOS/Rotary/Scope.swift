@@ -24,6 +24,7 @@ final class ScopeModel: ObservableObject {
     static let shared = ScopeModel()
     @Published private(set) var window = ScopeWindow()
     @Published private(set) var generation: UUID?
+    @Published var emgStatus = "Waiting for EMG samples."
     var onChange: ((UUID?) -> Void)?
     func set(_ active: Bool) {
         guard active != (generation != nil) else { return }
@@ -38,7 +39,6 @@ final class ScopeModel: ObservableObject {
 
 struct ScopeView: View {
     @ObservedObject private var model = ScopeModel.shared
-    @ObservedObject private var lab = MotionLab.shared
     @ObservedObject private var controller = SessionController.shared
     @Environment(\.scenePhase) private var phase
     @State private var span = 512.0
@@ -47,7 +47,7 @@ struct ScopeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("8 channels  ·  2,048 Hz  ·  500 ms").monospacedDigit().font(.headline)
-                Text(model.generation == nil ? "Paused" : lab.emgStatus).font(.caption)
+                Text(model.generation == nil ? "Paused" : model.emgStatus).font(.caption)
                 ForEach(0..<8, id: \.self) { ch in
                     ScopeTrace(channel: ch, samples: model.window.channels[ch], span: span)
                 }
@@ -66,7 +66,7 @@ struct ScopeView: View {
                         }
                     } else { end() }
                 }.buttonStyle(.borderedProminent).disabled(controller.snapshot.state != .streaming && model.generation == nil)
-                Text("Live EMG uses more battery. This viewer saves nothing and stops after two minutes, on exit or when the screen locks. Workouts can record independently.").font(.footnote).foregroundStyle(.secondary)
+                Text("Live EMG uses more battery. This viewer saves nothing and stops after two minutes, on exit or when the screen locks.").font(.footnote).foregroundStyle(.secondary)
             }.padding()
         }
         .navigationTitle("Raw EMG").navigationBarTitleDisplayMode(.inline)

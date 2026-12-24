@@ -142,7 +142,7 @@ struct DialSettings: View {
                 Toggle("Reverse direction", isOn: $dial.reverse)
                 Stepper("\(Int(dial.degrees))° per step", value: $dial.degrees, in: 1...12, step: 1)
             } footer: {
-                Text("Hold still until the dial is ready, then turn. A plain hold runs its usual mapping on release. Only the selected pinch requests orientation, for up to 12 seconds. Other motion mappings and workouts can keep sensors on.")
+                Text("Hold still until the dial is ready, then turn. A plain hold runs its usual mapping on release. Only the selected pinch requests orientation, for up to 12 seconds. Other motion mappings and the Mac relay can keep sensors on.")
             }
             Section {
                 TextField("Shortcut name", text: $dial.clockwise)

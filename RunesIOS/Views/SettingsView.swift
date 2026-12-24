@@ -127,8 +127,6 @@ struct SettingsView<Advanced: View>: View {
                         PanelGroup("Developer") {
                             LinkRow("Runes lab") { VoiceLabScreen() }
                             Rule()
-                            LinkRow("Workout data") { MotionLabScreen() }
-                            Rule()
                             LinkRow("Advanced") { advanced() }
                             Rule()
                             Toggle(isOn: $developerMode.animation(.entrance)) { label("Developer mode", "Turn off to hide this section. Tap Version five times to bring it back.") }

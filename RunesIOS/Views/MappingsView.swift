@@ -56,7 +56,7 @@ struct MappingsScreen: View {
                         }
                     }
                     // Not part of any profile: the same steps whichever one is active.
-                    MappingGroup("While an app runs", caption: "One spell for Workouts, Score and Cook, the same in every profile. Make it while one of them runs and these mappings work again; make it again to go back.") {
+                    MappingGroup("While an app runs", caption: "One spell for Score, the same in every profile. Make it during a game and these mappings work again; make it again to go back.") {
                         SwitchControlsRow().padding(.horizontal, Metric.inset)
                     }
                 }
@@ -404,7 +404,6 @@ struct MappingEditor: View {
     private func liveText(_ m: Mapping) -> String {
         if m.isLive {
             if m.actions.contains(where: { $0.kind.needsForeground }) { return "Runs when you make it. Opening apps needs Runes on screen." }
-            if m.actions.contains(where: { $0.kind == .capture || $0.kind == .captureInto }) { return "Runs when you make it. Recording with your phone locked needs Scribe’s pocket mode." }
             return "Runs when you make it, also while your phone is locked."
         }
         if m.actions.isEmpty { return "Add an action first." }
@@ -480,8 +479,6 @@ struct MappingEditor: View {
                                     Text(problem).font(.caption).foregroundStyle(Color.ink).underline()
                                 } else if action.kind.needsForeground {
                                     Text(action.kind == .runShortcut ? "Tap notification when locked" : "Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
-                                } else if action.kind == .capture || action.kind == .captureInto {
-                                    Text(mapping.endingRelease == nil ? "Make it again to save" : "Let go to save").font(.caption).foregroundStyle(Color.muted)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -690,32 +687,6 @@ private struct ActionEditor: View {
                 Text("Controls whatever Spotify is playing on any device, even while your phone is locked").font(.caption).foregroundStyle(Color.muted)
             }
             SpotifyAccountSection(client: spotify)
-        case .capture:
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Starts a voice note in Scribe. Make the gesture again and the note is saved and written down.").font(.bodyText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("If the gesture or spell ends with a finger held, the note records for as long as you hold and saves when you let go.")
-                    .font(.caption).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-                Text("With your phone locked or Runes in the background, turn on pocket mode in Scribe first: iPhone doesn’t let apps start recording from the background.")
-                    .font(.caption).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-            }
-        case .captureInto(let id):
-            VStack(alignment: .leading, spacing: 8) {
-                SectionLabel("Set")
-                if CaptureStore.shared.scrolls.isEmpty {
-                    Text("Make a set in Scribe first.").font(.bodyText).foregroundStyle(Color.muted)
-                } else {
-                    ChoiceList(options: CaptureStore.shared.scrolls.map(\.id), selected: id, label: { sid in
-                        let set = CaptureStore.shared.scroll(sid)
-                        HStack(spacing: 12) {
-                            RuneBallView(rune: set?.mark ?? .home, size: 22)
-                            Text(set?.name ?? "Set").font(.bodyText)
-                        }
-                    }, choose: { action = .captureInto($0) })
-                }
-                Text("Starts a voice note kept in this set. Make the gesture again, or let go if it ends with a hold, and it is saved and written down.")
-                    .font(.caption).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-            }
         case .moveProfile(let direction):
             field("Direction", "Moves through profiles in the order shown on the Mappings page") {
                 Picker("Direction", selection: Binding(get: { direction }, set: { action = .moveProfile($0) })) {
@@ -863,8 +834,6 @@ extension MappingAction.Kind {
         case .changeProfile: .house
         case .moveProfile: .arrowDown
         case .spotify: .music
-        case .capture: .mic
-        case .captureInto: .mic
         }
     }
 }

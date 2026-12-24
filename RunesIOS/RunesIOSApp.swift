@@ -23,8 +23,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                              willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        // The cooking screen shows and sounds a finished timer itself.
-        if CookStore.isTimer(notification.request.identifier), await CookStore.shared.onScreen { return [] }
         return [.banner]
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -75,7 +73,6 @@ final class AppLinkRouter: ObservableObject {
 
     func open(url: URL) {
         guard let link = AppLink(url: url), let app = RunesApp(rawValue: link.rawValue) else { return }
-        if link == .alarm, AppLink.isFromActivity(url) { AlarmStore.shared.openedFromActivity() }
         pending = Request(app: app, running: AppLink.isRunning(url))
     }
 }
