@@ -414,7 +414,7 @@ struct MappingEditor: View {
 
     private func liveText(_ m: Mapping) -> String {
         if m.isLive {
-            if m.actions.contains(where: { $0.kind == .tesla }) { return "Requires an active Tesla connection." }
+            if m.actions.contains(where: { $0.kind == .tesla }) { return "Connects automatically using the saved Tesla key." }
             if m.actions.contains(where: { $0.kind.needsForeground }) { return "Runs when you make it. Opening apps needs Runes on screen." }
             return "Runs when you make it, also while your phone is locked."
         }
@@ -622,7 +622,7 @@ private struct ActionEditor: View {
     @ViewBuilder private var fields: some View {
         switch action {
         case .tesla(let command):
-            field("Tesla", command.needsConfirmation ? "Confirm on your iPhone with Runes open. Requests expire after 15 seconds." : "Requires a connected car. Features depend on vehicle equipment.") {
+            field("Tesla", command.needsConfirmation ? "Confirm on your iPhone with Runes open. Requests expire after 15 seconds." : "Automatically connects to your paired car. Features depend on vehicle equipment.") {
                 Menu {
                     TeslaCommandMenu { action = .tesla($0) }
                 } label: {

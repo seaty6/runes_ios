@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -150,5 +151,65 @@ struct RunesIOSApp: App {
                 default: SessionController.shared.lifecycle("inactive")
                 }
             }
+    }
+}
+
+struct RunesProfileEntity: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Runes Profile"
+    static var defaultQuery = RunesProfileQuery()
+    let id: String
+    let name: String
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct RunesProfileQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [RunesProfileEntity] {
+        let profiles = try await suggestedEntities()
+        return identifiers.compactMap { id in profiles.first { $0.id == id } }
+    }
+
+    func suggestedEntities() async throws -> [RunesProfileEntity] {
+        await MainActor.run {
+            MappingStore.shared.library.profiles.map { RunesProfileEntity(id: $0.id, name: $0.name) }
+        }
+    }
+}
+
+struct SetRunesProfile: AppIntent {
+    static var title: LocalizedStringResource = "Set Runes Profile"
+    static var description = IntentDescription("Switch the active gesture profile without opening Runes.")
+    static var supportedModes: IntentModes { .background }
+    @Parameter(title: "Profile") var profile: RunesProfileEntity
+    static var parameterSummary: some ParameterSummary { Summary("Set Runes profile to \(\.$profile)") }
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let store = MappingStore.shared
+        guard store.library.profiles.contains(where: { $0.id == profile.id }) else {
+            throw $profile.needsValueError("Choose an existing Runes profile.")
+        }
+        if store.active.id == profile.id { VehicleControl.shared.profileChanged(store.active) }
+        else { store.selectProfile(profile.id) }
+        ActionFeedback.shared.begin("Profile · " + store.active.name)
+        return .result(value: store.active.name)
+    }
+}
+
+struct GetRunesProfile: AppIntent {
+    static var title: LocalizedStringResource = "Get Current Runes Profile"
+    static var description = IntentDescription("Get the active gesture profile name for use in a Shortcuts condition.")
+    static var supportedModes: IntentModes { .background }
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: MappingStore.shared.active.name)
+    }
+}
+
+struct RunesTeslaConnected: AppIntent {
+    static var title: LocalizedStringResource = "Is Runes Connected to Tesla"
+    static var description = IntentDescription("Check the current Runes Bluetooth key connection without waking the car.")
+    static var supportedModes: IntentModes { .background }
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        .result(value: await VehicleControl.shared.isConnected())
     }
 }

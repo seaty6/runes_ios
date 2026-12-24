@@ -44,3 +44,13 @@ The dial is opt-in. Its orientation request lasts only for a pinch, capped at 12
 Run Tools/check-dial.sh with Swift available. On Mac use Tools/build-personal.sh with TEAM, DEVICE and BUNDLE in the environment. Keep BUNDLE stable across updates. The script runs synthetic tests and builds a signed Release app and extension with automatic provisioning. It checks both signatures, bundle IDs and device profiles, then archives build/Runes.ipa. Pass --install to deploy and launch the same app.
 
 On hardware, test a stationary pinch, both directions, reversal, a lost release, foreground and locked Shortcut handoff, a disconnect and reconnect, and EMG start and stop. Verify that the Linux host can reconnect after disconnecting the phone.
+
+## Switch profiles from Shortcuts
+
+In Shortcuts → Automation, choose Bluetooth, select the paired AirPods or the car’s audio connection, and choose Run Immediately if offered. Add **Set Runes Profile** and select a profile from the picker. Create one automation per device. The action stores the profile ID so a rename preserves the selection. If you delete a profile, choose its replacement in Shortcuts.
+
+**Get Current Runes Profile** returns the active name for If conditions. **Is Runes Connected to Tesla** checks the current Bluetooth key connection without scanning. This connection is independent of the car’s audio pairing.
+
+Selecting a Tesla profile, running a Tesla action, or starting a Tesla dial attempts to connect with the saved key. A new connection needs an unlocked phone. The first dial may take a few seconds to become ready. Release cancels the adjustment. Runes never replays a submitted command automatically.
+
+These Shortcuts actions run in the background. In the other direction, a gesture mapped to a named Apple Shortcut uses the Shortcuts URL while Runes is on screen. In the background, it offers a notification to tap. For hands-free control, assign a supported direct action instead.
