@@ -110,6 +110,7 @@ final class ReelsStore: ObservableObject {
     }
 
     func perform(_ command: ReelsCommand) {
+        ActionFeedback.shared.begin("Reels · " + command.title)
         CommandHistory.shared.add("Command", "Reels · " + command.title)
         onCommand?(command)
     }

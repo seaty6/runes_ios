@@ -143,6 +143,7 @@ final class SessionController: ObservableObject {
         let controls = ControlSwitch.shared
         var alert: LiveAlert?
         if announce, let app = controls.app {
+            ActionFeedback.shared.begin(controls.regular ? "Regular controls" : "\(app.title) controls")
             let notes: [Double] = controls.regular ? [587, 392] : [392, 587]
             Task { @MainActor in
                 for (index, pitch) in notes.enumerated() {
@@ -191,6 +192,10 @@ final class SessionController: ObservableObject {
     /// Runs gesture mappings, then one haptic per physical gesture; the end of a hold is silent.
     private func react(to gesture: BandGesture) {
         let log = CommandHistory.shared
+        if gesture.kind != .holdEnded {
+            ActionFeedback.shared.begin()
+            Rotary.shared.clearMessage()
+        }
         let kind = GestureKind(gesture)
         log.add("Gesture", "\(kind?.name ?? gesture.title) · \(MappingStore.shared.active.name)")
         // While an editor listens for steps (`paused`), gestures reach it and nothing else.

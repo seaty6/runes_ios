@@ -11,6 +11,7 @@ struct HomeActions {
 
 /// One large ring, the band's link in the top corner, and the two places to go below.
 struct HomeView: View {
+    @ObservedObject private var feedback = ActionFeedback.shared
     @ObservedObject private var dial = Rotary.shared
     let status: BandStatus
     var actions = HomeActions()
@@ -35,7 +36,11 @@ struct HomeView: View {
             .accessibilityValue(link.title)
             .accessibilityHint(link == .disconnected ? "Retries the connection." : "")
             .disabled(link != .disconnected)
-            if !dial.message.isEmpty { Text(dial.message).font(.caption).foregroundStyle(.secondary) }
+            Text(dial.held ? "" : (feedback.text.isEmpty ? dial.message : feedback.text))
+                .font(.bodyText).multilineTextAlignment(.center)
+                .lineLimit(2, reservesSpace: true).minimumScaleFactor(0.8)
+                .padding(.horizontal, Metric.gutter)
+                .animation(reduceMotion ? nil : .standard, value: feedback.text)
             Spacer(minLength: 20)
             HStack(spacing: 12) {
                 HomeCard(title: "Apps", action: actions.openApplications) { AppsMark() }

@@ -3,6 +3,33 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+/// New gestures supersede any outstanding network responses on Home.
+@MainActor
+final class ActionFeedback: ObservableObject {
+    static let shared = ActionFeedback()
+    @Published private(set) var text = ""
+    private var dismissal: Task<Void, Never>?
+    private var current = UUID()
+
+    @discardableResult
+    func begin(_ title: String = "") -> UUID {
+        current = UUID()
+        show(title, for: current)
+        return current
+    }
+
+    func show(_ title: String, for id: UUID) {
+        guard current == id else { return }
+        dismissal?.cancel()
+        if text != title { text = title }
+        guard !title.isEmpty else { return }
+        dismissal = Task {
+            do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+            text = ""
+        }
+    }
+}
+
 /// Owns the saved profiles, feeds band gestures to `MappingEngine` and runs the actions.
 /// Gestures arrive here whether Runes is on screen or the phone is locked; actions that
 /// need the screen (opening apps, copying, haptics) are skipped while in the background.
@@ -264,20 +291,38 @@ final class MappingStore: ObservableObject {
     /// Once an action fails (Spotify, an API call), later notifications in the chain are skipped
     /// so a failed motion never announces itself as if it worked.
     func run(_ actions: [MappingAction], from mapping: Mapping? = nil) {
+        guard !actions.isEmpty else { return }
+        let feedback = ActionFeedback.shared
+        let id = feedback.begin()
         Task { @MainActor in
+            var titles: [String] = []
             var failed = false
             for action in actions {
                 let log = CommandHistory.shared
                 let label = action.kind.title
                 if failed, case .notify = action { log.add("Command", "Skipped notification after failure"); continue }
+                let title: String
+                switch action {
+                case .copyText, .notify, .apiCall, .openURL: title = label
+                case .tesla(let command) where command == .seatOn || command == .seatOff:
+                    let car = VehicleControl.shared
+                    title = car.seat.rawValue + " · " + command.rawValue + (command == .seatOn ? " · \(car.heat)" : "")
+                default: title = action.label(profiles: library.profiles)
+                }
                 if action.kind.needsForeground && action.kind != .runShortcut && !foreground {
+                    titles.append(title + " · skipped")
+                    feedback.show(titles.joined(separator: " → "), for: id)
                     log.add("Command", "\(label) · skipped in background")
                     continue
                 }
                 let began = ProcessInfo.processInfo.systemUptime
                 let source = mapping?.motion?.name ?? (mapping == nil ? "Manual" : "Combo")
                 log.add("Command", "\(source) → \(label)")
+                feedback.show((titles + [title]).joined(separator: " → "), for: id)
                 let ok = await perform(action, from: mapping)
+                if case .moveProfile = action { titles.append("Profile · " + active.name) }
+                else { titles.append(title + (ok ? "" : " · failed")) }
+                feedback.show(titles.joined(separator: " → "), for: id)
                 let ms = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
                 log.add("Command", "\(label) · \(ok ? "submitted" : "failed") · \(ms) ms")
                 if !ok { failed = true }
