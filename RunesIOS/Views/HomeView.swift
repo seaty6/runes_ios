@@ -11,6 +11,7 @@ struct HomeActions {
 
 /// One large ring, the band's link in the top corner, and the two places to go below.
 struct HomeView: View {
+    @ObservedObject private var dial = Rotary.shared
     let status: BandStatus
     var actions = HomeActions()
     @State private var appeared = false
@@ -21,7 +22,10 @@ struct HomeView: View {
             header
             Spacer(minLength: 12)
             Button(action: retry) {
-                HairlineRing(phase: status.phase, gesture: status.gesture, entrance: true)
+                Group {
+                    if dial.held { RotaryFace(dial: dial) }
+                    else { HairlineRing(phase: status.phase, gesture: status.gesture, entrance: true) }
+                }
                     .frame(maxWidth: 360)
                     .padding(.horizontal, 8)
                     .contentShape(Rectangle())

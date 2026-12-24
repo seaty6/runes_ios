@@ -20,7 +20,7 @@ struct IdentityScanner: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .task {
                 permitted = await AVCaptureDevice.requestAccess(for: .video)
-                message = permitted ? "QR scanning is unavailable on this device. Check camera restrictions and try again." : "Allow camera access in Settings to scan the QR code on your Mac."
+                message = permitted ? "QR scanning is unavailable on this device. Check camera restrictions and try again." : "Allow camera access in Settings to scan the QR code on your computer."
             }
         }
     }

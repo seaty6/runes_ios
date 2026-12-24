@@ -14,7 +14,16 @@ final class SessionCore: @unchecked Sendable {
     private var activeStreams: RelayWire.Demand?
     /// Motion streams the phone itself needs (combos with rotation or movement steps).
     private var localMotion = false
-    /// EMG is only requested while a workout's raw data is recording.
+    private var dialOrientation = false
+    var onDial: (([Double], Double) -> Void)?
+    func setDial(_ active: Bool) {
+        guard dialOrientation != active else { return }
+        dialOrientation = active
+        if snapshot.state == .streaming {
+            do { try reconcileStreams() } catch { fail(error) }
+        }
+    }
+    /// The scope and workout recorder share one EMG request.
     private var localEMG = false
     /// Per connection: the EMG layout was read and validated.
     private var emgReady = false
@@ -338,7 +347,7 @@ final class SessionCore: @unchecked Sendable {
             emgBlocked = nil
             if emgHardBlocked { emgStatus("EMG is off for this app run after an earlier failure. Relaunch to retry.") }
         }
-        record("motion_lab", on ? "EMG requested for workout data." : "Workout data stopped; EMG no longer requested.")
+        record("motion_lab", on ? "Local EMG requested." : "Local EMG stopped.")
         guard snapshot.state == .streaming else { return }
         do { try reconcileStreams() } catch { fail(error) }
     }
@@ -359,7 +368,7 @@ final class SessionCore: @unchecked Sendable {
         // The relay only forwards the streams the Mac asked for (see onRelayReady), so streams
         // started for this phone's combos never reach the Mac.
         let requested = RelayWire.Demand(active: true, gyro: (relayDemand.active && relayDemand.gyro) || localMotion,
-                                         orientation: (relayDemand.active && relayDemand.orientation) || localMotion)
+                                         orientation: (relayDemand.active && relayDemand.orientation) || localMotion || dialOrientation)
         if activeStreams == requested, activeEMG == wantEMG {
             onRelayReady?(relayDemand)
             return
@@ -549,6 +558,7 @@ final class SessionCore: @unchecked Sendable {
         case .motion(let kind, let values, let sequence, let timestamp):
             guard snapshot.state == .streaming else { return }
             onRaw?(RawSample(kind: kind == .gyro ? .gyro : .orientation, uptime: receipt.uptime, sequence: sequence, timestamp: timestamp, values: values))
+            if dialOrientation && kind == .orientation { onDial?(values, receipt.uptime) }
             if localMotion { onMotion?(kind, values) }
             onRelayEvent?(RelayWire.Event(kind: kind, sequence: sequence, timestamp: timestamp,
                                           phoneUptime: receipt.uptime, phoneTime: receipt.wallTime, values: values))

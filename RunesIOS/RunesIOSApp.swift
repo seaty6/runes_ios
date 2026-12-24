@@ -27,6 +27,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if CookStore.isTimer(notification.request.identifier), await CookStore.shared.onScreen { return [] }
         return [.banner]
     }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                             didReceive response: UNNotificationResponse) async {
+        let request = response.notification.request
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              request.identifier == "runes.pending.shortcut",
+              let data = request.content.userInfo["shortcut"] as? Data else { return }
+        Task { @MainActor in await ShortcutDelivery.tapped(data) }
+    }
     /// Runes is a portrait app; one screen (Score) turns. See `OrientationLock`.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         OrientationLock.allowed

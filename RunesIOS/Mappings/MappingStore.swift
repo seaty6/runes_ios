@@ -239,14 +239,12 @@ final class MappingStore: ObservableObject {
     /// Returns false when the action failed.
     @discardableResult
     private func perform(_ action: MappingAction, from mapping: Mapping?) async -> Bool {
-        if action.kind.needsForeground && !foreground { return true }
+        if action.kind != .runShortcut && action.kind.needsForeground && !foreground { return true }
         switch action {
         case .openURL(let text):
             if let url = URL(string: text.trimmingCharacters(in: .whitespaces)) { _ = await UIApplication.shared.open(url) }
         case .runShortcut(let name):
-            var components = URLComponents(string: "shortcuts://run-shortcut")!
-            components.queryItems = [URLQueryItem(name: "name", value: name)]
-            if let url = components.url { _ = await UIApplication.shared.open(url) }
+            await ShortcutDelivery.send(name)
         case .apiCall(let method, let text, let headers, let body, let timeoutMs):
             guard let url = URL(string: text) else { return false }
             var request = URLRequest(url: url, timeoutInterval: Double(timeoutMs) / 1000)

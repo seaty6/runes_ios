@@ -55,7 +55,7 @@ struct AdvancedView: View {
                     }
                 }
                 PanelGroup("Band setup") {
-                    ActionRow("Use my Mac’s band setup") { scanner = .identity }.disabled(!values.canImportMacSetup)
+                    ActionRow("Import Linux or Mac setup") { scanner = .identity }.disabled(!values.canImportMacSetup)
                     Rule()
                     BandSetupAgainAction(band: values.selectedBand, enabled: values.canSetUpBandAgain, action: actions.setUpBandAgain)
                 }
@@ -91,7 +91,7 @@ struct AdvancedView: View {
         .sheet(item: $scanner) { kind in
             switch kind {
             case .mac: IdentityScanner(title: "Scan Mac test code", completed: actions.pairMac)
-            case .identity: IdentityScanner(title: "Scan the code on your Mac", completed: actions.importMacSetup)
+            case .identity: IdentityScanner(title: "Scan Linux or Mac identity", completed: actions.importMacSetup)
             }
         }
     }

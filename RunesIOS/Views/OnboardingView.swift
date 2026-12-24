@@ -128,7 +128,7 @@ struct OnboardingView: View {
         case .bluetooth: return "Allow Bluetooth"
         case .pairing: return "Put your band in pairing mode"
         case .pick: return "Choose your band"
-        case .signIn: return "Sign in with Meta"
+        case .signIn: return "Connect your band"
         case .test: return context.testPassed ? "Got it" : "Tap your index finger"
         case .done: return "You’re all set"
         }
@@ -137,7 +137,7 @@ struct OnboardingView: View {
     private var message: String {
         switch step {
         case .welcome:
-            return "Use your Meta Neural Band with iPhone. Set it up once and it stays connected, even when your phone is locked."
+            return "Use your Meta Neural Band with iPhone. Connect directly and choose your own gesture actions."
         case .bluetooth:
             return context.bluetooth == .denied
                 ? "Bluetooth is turned off for Runes. Allow it in Settings to continue."
@@ -147,13 +147,13 @@ struct OnboardingView: View {
         case .pick:
             return context.systemPicker ? "Your iPhone will show bands nearby." : "Bands nearby appear below."
         case .signIn:
-            return "Signing in links this phone to your band."
+            return "Already set up on Linux or Mac? Import its identity QR here."
         case .test:
             if context.testPassed { return "Your band is talking to your phone." }
             if context.phase != .connected { return "Connecting to your band…" }
             return context.heard.map { "Heard “\($0.lowercased())”. Try your index finger." } ?? "Tap your index finger to your thumb, once."
         case .done:
-            return "Runes stays connected in the background. You can close the app; it reconnects by itself when the band is nearby."
+            return "Leave Runes running for background gestures. Try the rotary dial in Settings."
         }
     }
 
@@ -216,7 +216,7 @@ struct OnboardingView: View {
                 Text("!").font(.label).frame(width: 22, height: 22)
                     .overlay(Circle().strokeBorder(Color.ink, lineWidth: Metric.hairline))
                     .accessibilityHidden(true)
-                Text("This may disconnect your band from other devices, like your Mac. They may need to be set up again afterwards.")
+                Text("Import keeps the existing owner. iPhone may still ask to pair over Bluetooth. Signing in again can replace your existing band setup.")
                     .font(.bodyText).fixedSize(horizontal: false, vertical: true)
             }
             .padding(Metric.inset).frame(maxWidth: .infinity, alignment: .leading)
@@ -257,8 +257,8 @@ struct OnboardingView: View {
                         .buttonStyle(.secondary).disabled(context.searching)
                 }
             case .signIn:
-                Button("Sign in with Meta", action: actions.signIn).buttonStyle(.primary).disabled(context.working)
-                Button("Use my Mac’s setup instead", action: actions.useMac).buttonStyle(.quiet).disabled(context.working)
+                Button("Import Linux or Mac setup", action: actions.useMac).buttonStyle(.primary).disabled(context.working)
+                Button("Sign in with Meta", action: actions.signIn).buttonStyle(.quiet).disabled(context.working)
             case .test:
                 if context.testPassed {
                     Button("Continue", action: actions.next).buttonStyle(.primary)
@@ -294,7 +294,7 @@ struct OnboardingFlow: View {
             }
             .onChange(of: snapshot.lastGesture?.id) { _, _ in listen() }
             .sheet(isPresented: $scanningMac) {
-                IdentityScanner(title: "Scan the code on your Mac") { text in
+                IdentityScanner(title: "Scan Linux or Mac identity") { text in
                     if let id = snapshot.selected { controller.importIdentityQR(text, for: id) }
                 }
             }

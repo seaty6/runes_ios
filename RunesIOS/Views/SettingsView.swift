@@ -64,6 +64,14 @@ struct SettingsView<Advanced: View>: View {
                         }
                         .buttonStyle(.plain)
                         Rule()
+                        NavigationLink { DialSettings() } label: {
+                            HStack { Text("Rotary dial").font(.bodyText); Spacer(); Chevron() }.panelRow()
+                        }.buttonStyle(.plain)
+                        Rule()
+                        NavigationLink { ScopeView() } label: {
+                            HStack { Text("Raw EMG").font(.bodyText); Spacer(); Chevron() }.panelRow()
+                        }.buttonStyle(.plain)
+                        Rule()
                         ActionRow("Forget band") { confirmForget = true }.disabled(!values.bandSetUp)
                     }
                     PanelGroup("Mac") {

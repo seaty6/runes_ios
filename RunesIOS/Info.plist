@@ -36,7 +36,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Runes scans the band identity QR code displayed on your Mac.</string>
+	<string>Runes scans the band identity QR code displayed on your computer.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Runes records a voice note while you hold a finger on your band or the record button.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

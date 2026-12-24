@@ -96,7 +96,7 @@ final class MotionLab: ObservableObject {
     /// The workout being recorded.
     @Published private(set) var active: LabMeta?
     @Published private(set) var live = Live()
-    @Published var emgStatus = "EMG turns on when a workout starts."
+    @Published var emgStatus = "Waiting for EMG samples."
     @Published private(set) var problem: String?
     /// Asks the session for motion + EMG streams while true.
     var onDemand: ((Bool) -> Void)?

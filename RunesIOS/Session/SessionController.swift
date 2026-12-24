@@ -97,21 +97,37 @@ final class SessionController: ObservableObject {
         MappingStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand.mappings = on; self?.pushMotionDemand() }
         WorkoutStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand.workout = on; self?.pushMotionDemand() }
         CookStore.shared.onMotionDemand = { [weak self] on in self?.motionDemand.cook = on; self?.pushMotionDemand() }
-        // Workout data: raw samples go straight to the recorder on the transport queue; EMG only while a workout records.
+        // Workout data: raw samples go straight to the recorder on the transport queue; EMG is shared with the live viewer.
         WorkoutStore.shared.onTrace = { [weak self] trace in
             MotionLab.shared.trace(trace, hand: self?.snapshot.hand, unit: WorkoutStore.shared.unit)
+        }
+        let scope = ScopeFeed()
+        Rotary.shared.onDemand = { [weak session] active in
+            session?.transport.perform { [weak session] in session?.setDial(active) }
+        }
+        core.onDial = { values, time in
+            Task { @MainActor in Rotary.shared.orientation(values, at: time) }
+        }
+        ScopeModel.shared.onChange = { [weak self] id in
+            guard let self else { return }
+            let enabled = self.motionDemand.lab || id != nil
+            self.core.transport.perform { [weak core = self.core] in
+                scope.select(id)
+                core?.setLocalEMG(enabled)
+            }
         }
         let recorder = MotionLab.recorder
         core.onRaw = { sample in
             recorder.ingest(sample)
             // EMG streams while workout data records; it lets a set drop a rep moved without load.
-            if sample.kind == .emg { feed.ingest(emg: sample.emg, at: sample.uptime) }
+            if sample.kind == .emg { scope.ingest(sample.emg); feed.ingest(emg: sample.emg, at: sample.uptime) }
         }
         core.onEMGStatus = { text in Task { @MainActor in MotionLab.shared.emgStatus = text } }
         MotionLab.shared.onDemand = { [weak self] on in
             guard let self else { return }
             self.motionDemand.lab = on; self.pushMotionDemand()
-            self.core.transport.perform { [weak core = self.core] in core?.setLocalEMG(on) }
+            let enabled = on || ScopeModel.shared.generation != nil
+            self.core.transport.perform { [weak core = self.core] in core?.setLocalEMG(enabled) }
         }
         WorkoutStore.shared.onActivity = { [weak self] state, alert in self?.live.show(workout: state, alert: alert) }
         WorkoutStore.shared.onReserve = { [weak self] in self?.reserve($0, for: .workouts) }
@@ -219,6 +235,10 @@ final class SessionController: ObservableObject {
     }
     private func apply(_ state: SessionSnapshot) {
         let previousBattery = snapshot.battery
+        if state.state != .streaming {
+            if Rotary.shared.held { Rotary.shared.cancel() }
+            ScopeModel.shared.set(false)
+        }
         snapshot = state
         bluetoothAuthorization = CBManager.authorization
         // Auto-reconnect at launch never goes through connect(); start the activity here too.
@@ -236,11 +256,16 @@ final class SessionController: ObservableObject {
         // A running app's control gestures don't also run mappings: a workout, a live game,
         // a recipe being cooked, or Capture waiting for a hold.
         // While an editor listens for steps (`paused`), gestures reach it and nothing else.
+        if Rotary.shared.held && (MappingStore.shared.paused || gesture.kind == .holdEnded) {
+            if MappingStore.shared.paused { Rotary.shared.cancel() }
+            else if Rotary.shared.consume(gesture, left: snapshot.hand == .left) { return }
+        }
         if MappingStore.shared.paused {
             MappingStore.shared.receive(gesture)
         } else if !AlarmStore.shared.consume(gesture), !WorkoutStore.shared.consume(gesture), !ScoreStore.shared.consume(gesture),
                   !CookStore.shared.consume(gesture), !CaptureStore.shared.consume(gesture),
-                  !ReelsStore.shared.consume(gesture) { MappingStore.shared.receive(gesture) }
+                  !ReelsStore.shared.consume(gesture),
+                  !Rotary.shared.consume(gesture, left: snapshot.hand == .left) { MappingStore.shared.receive(gesture) }
         guard foreground, UserDefaults.standard.object(forKey: Preferences.haptics) as? Bool ?? true else { return }
         switch gesture.kind {
         case .tap, .doubleTap: tapHaptic.impactOccurred()
@@ -262,6 +287,7 @@ final class SessionController: ObservableObject {
 
     func lifecycle(_ state: String) {
         foreground = state == "foreground"
+        if !foreground { ScopeModel.shared.set(false) }
         if foreground, snapshot.wantsConnection { live.start() }
         bluetoothAuthorization = CBManager.authorization
         core.transport.perform { [core] in core.lifecycle(state) }
@@ -307,7 +333,7 @@ final class SessionController: ObservableObject {
             let identity = try IdentityTransfer.parse(text)
             uiError = nil; live.start()
             core.transport.perform { [core] in core.importIdentity(identity, for: id) }
-        } catch { journal("import", error.localizedDescription); uiError = "That isn’t a Runes setup code from your Mac. Try again." }
+        } catch { journal("import", error.localizedDescription); uiError = "Scan a Runes or Air Gestures identity QR from your computer." }
     }
     func disconnect() {
         cancelSignIn(); live.end()

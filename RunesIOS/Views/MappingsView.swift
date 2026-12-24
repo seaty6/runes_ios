@@ -479,7 +479,7 @@ struct MappingEditor: View {
                                 if let problem = action.problem {
                                     Text(problem).font(.caption).foregroundStyle(Color.ink).underline()
                                 } else if action.kind.needsForeground {
-                                    Text("Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
+                                    Text(action.kind == .runShortcut ? "Tap notification when locked" : "Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
                                 } else if action.kind == .capture || action.kind == .captureInto {
                                     Text(mapping.endingRelease == nil ? "Make it again to save" : "Let go to save").font(.caption).foregroundStyle(Color.muted)
                                 }
@@ -530,7 +530,7 @@ struct MappingEditor: View {
         if kind == .changeProfile, let other = store.library.profiles.first(where: { $0.id != store.library.activeID }) ?? store.library.profiles.first {
             action = .changeProfile(other.id)
         }
-        if kind == .notify || kind == .spotify { store.requestNotificationPermission() }
+        if kind == .notify || kind == .spotify || kind == .runShortcut { store.requestNotificationPermission() }
         let index = mapping?.actions.count ?? 0
         edit { $0.actions.append(action) }
         // Fill in anything that needs text right away.
@@ -567,7 +567,7 @@ private struct ActionEditor: View {
                     if let problem = current.problem {
                         Text(problem).font(.caption).foregroundStyle(Color.muted)
                     } else if action.kind.needsForeground {
-                        Text("Runs only while Runes is on screen. iPhone doesn’t let apps open other apps from the background.")
+                        Text(action.kind == .runShortcut ? "If Runes is in the background, tap the latest notification and unlock to run." : "Runs only while Runes is on screen. iPhone doesn’t let apps open other apps from the background.")
                             .font(.caption).foregroundStyle(Color.muted)
                     }
                 }
