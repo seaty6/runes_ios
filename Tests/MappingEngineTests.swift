@@ -48,14 +48,22 @@ struct MappingEngineTests {
         precondition(restored.dial(3).target == .passenger && restored.dial(2).target == .disabled)
         let left = CarScale(target: .driver, driver: 20, passenger: 22, volume: nil, maximum: nil)!
         let right = CarScale(target: .passenger, driver: 20, passenger: 22, volume: nil, maximum: nil)!
-        precondition(left.temperatures(3)! == (39.0 / 1.8, 22))
+        precondition(left.temperatures(3)! == (21.5, 22))
         let warm = CarScale(target: .driver, driver: 26.5, passenger: 22, volume: nil, maximum: nil)!
         precondition([0, 1, 2, 0].map { warm.label($0) } == ["80°F", "81°F", "82°F", "80°F"])
         precondition(warm.dialLimits == 29...52 && right.dialLimits == 36...62)
         precondition(warm.temperatures(0)! == (26.5, 22))
         precondition(right.temperatures(-3)! == (20, 20.5))
-        precondition(left.adjusted(50) == 28 && right.adjusted(-50) == 15)
+        precondition(left.adjusted(50) == 27.5 && right.adjusted(-50) == 15)
         precondition(CarScale(target: .driver, driver: 20, passenger: nil, volume: nil, maximum: nil) == nil)
+        func pair(_ mode: DriverZones, _ passenger: Double, _ step: Int) -> (Double, Double) {
+            CarScale(target: .driver, driver: 26.5, passenger: passenger, volume: nil, maximum: nil, zones: mode)!.temperatures(step)!
+        }
+        precondition(pair(.matching, 26.5, 1) == (27, 27))
+        precondition(pair(.matching, 26.5, 2) == (27.5, 27.5))
+        precondition(pair(.matching, 22, 2) == (27.5, 22))
+        precondition(pair(.separate, 26.5, 1) == (27, 26.5))
+        precondition(pair(.linked, 22, 1) == (27, 27))
         let audioScale = CarScale(target: .carVolume, driver: nil, passenger: nil, volume: 10, maximum: 11)!
         precondition(audioScale.adjusted(30) == 11 && audioScale.temperatures(1) == nil)
         print("Car profile, priority, climate and volume checks passed")

@@ -30,6 +30,9 @@ final class VehicleControl: ObservableObject {
     @Published private(set) var awaitingCard = false
     @Published private(set) var timing = ""
     @Published private(set) var vin = UserDefaults.standard.string(forKey: "tesla.vin") ?? ""
+    @Published var zones = DriverZones(rawValue: UserDefaults.standard.string(forKey: "tesla.zones") ?? "") ?? .separate {
+        didSet { UserDefaults.standard.set(zones.rawValue, forKey: "tesla.zones") }
+    }
     @Published var seat = CabinSeat(rawValue: UserDefaults.standard.string(forKey: "tesla.seat") ?? "") ?? .driver {
         didSet { UserDefaults.standard.set(seat.rawValue, forKey: "tesla.seat") }
     }
@@ -155,8 +158,11 @@ final class VehicleControl: ObservableObject {
             guard ProcessInfo.processInfo.systemUptime - started <= 0.5 else { status = "Slow read · dial paused"; return nil }
             guard let scale = CarScale(target: target, driver: state.climate?.driverTempSettingCelsius,
                                        passenger: state.climate?.passengerTempSettingCelsius,
-                                       volume: state.media?.audioVolume, maximum: state.media?.audioVolumeMax)
+                                       volume: state.media?.audioVolume, maximum: state.media?.audioVolumeMax, zones: zones)
             else { status = "Missing setpoint · no change sent"; return nil }
+            if target == .driver {
+                CommandHistory.shared.add("Tesla", "Driver start · " + scale.label(0) + (scale.linked ? " · both zones" : " · driver only"))
+            }
             status = "Connected"
             return scale
         } catch { report(error); return nil }
@@ -212,6 +218,13 @@ struct TeslaSettings: View {
                 }
             } header: { Text("Model Y · Bluetooth") } footer: {
                 Text("Pair while parked. Approve the new driver key in the car. To revoke access, remove this key in the vehicle’s Locks settings. Switching to Car tries to reconnect. Unlock your phone for a new connection.")
+            }
+            Section {
+                Picker("Driver dial", selection: $car.zones) {
+                    ForEach(DriverZones.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } header: { Text("Climate") } footer: {
+                Text("Use Both zones for a single climate readout. Link if equal moves both only when they start at the same temperature. For independent control, enable Split in the car and choose Driver only. The passenger dial always leaves the driver setting alone.")
             }
             Section("Seat heater") {
                 Picker("Seat", selection: $car.seat) {

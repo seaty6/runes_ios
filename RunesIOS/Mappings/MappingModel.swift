@@ -525,23 +525,32 @@ struct SwitchCombo: Codable, Hashable, Sendable {
     var intervalMs = ComboRules.defaultTime
 }
 
-/// Set both temperatures from one fresh snapshot. The opposite zone stays unchanged.
+enum DriverZones: String, CaseIterable {
+    case matching = "Link if equal"
+    case separate = "Driver only"
+    case linked = "Both zones"
+}
+
+/// Decide once per pinch so the two setpoints cannot drift between writes.
 struct CarScale {
     let target: ScaleTarget
+    let linked: Bool
     private let driver: Double
     private let passenger: Double
     private let base: Double
     private let maximum: Double
 
-    init?(target: ScaleTarget, driver: Double?, passenger: Double?, volume: Double?, maximum: Double?) {
+    init?(target: ScaleTarget, driver: Double?, passenger: Double?, volume: Double?, maximum: Double?, zones: DriverZones = .separate) {
         self.target = target
         if target.climate {
             guard let d = driver, let p = passenger, (15...30).contains(d), (15...30).contains(p) else { return nil }
+            linked = target == .driver && (zones == .linked || (zones == .matching && abs(d - p) < 0.01))
             self.driver = d; self.passenger = p
             base = target == .driver ? d : p
             self.maximum = 28
         } else {
             guard target == .carVolume, let v = volume, let max = maximum, (1...11).contains(max), (0...max).contains(v) else { return nil }
+            linked = false
             self.driver = 0; self.passenger = 0
             base = v; self.maximum = max
         }
@@ -562,14 +571,17 @@ struct CarScale {
         if steps == 0 { return base }
         if target == .driver {
             let fahrenheit = (base * 1.8 + 32).rounded() + Double(steps)
-            return min(28, max(15, (fahrenheit - 32) / 1.8))
+            // Quantize to the car’s half-degree settings. 28°C may display as HI.
+            let celsius = ((fahrenheit - 32) / 1.8 * 2).rounded() / 2
+            return min(27.5, max(15, celsius))
         }
         if target.climate { return min(28, max(15, base + Double(steps) * 0.5)) }
         return min(maximum, max(0, base + Double(steps) * 0.1))
     }
     func temperatures(_ steps: Int) -> (Double, Double)? {
         guard target.climate else { return nil }
-        return target == .driver ? (adjusted(steps), passenger) : (driver, adjusted(steps))
+        let next = adjusted(steps)
+        return target == .driver ? (next, linked ? next : passenger) : (driver, next)
     }
     func percent(_ steps: Int) -> Int {
         let low = target.climate ? 15.0 : 0
