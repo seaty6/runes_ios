@@ -177,6 +177,7 @@ final class SessionController: ObservableObject {
             if Rotary.shared.held { Rotary.shared.cancel() }
             ScopeModel.shared.set(false)
         }
+        if snapshot.state != state.state { CommandHistory.shared.add("Band", state.state.title) }
         snapshot = state
         bluetoothAuthorization = CBManager.authorization
         // Auto-reconnect at launch never goes through connect(); start the activity here too.
@@ -189,6 +190,9 @@ final class SessionController: ObservableObject {
     }
     /// Runs gesture mappings, then one haptic per physical gesture; the end of a hold is silent.
     private func react(to gesture: BandGesture) {
+        let log = CommandHistory.shared
+        let kind = GestureKind(gesture)
+        log.add("Gesture", "\(kind?.name ?? gesture.title) · \(MappingStore.shared.active.name)")
         // While an editor listens for steps (`paused`), gestures reach it and nothing else.
         if Rotary.shared.held && (MappingStore.shared.paused || gesture.kind == .holdEnded) {
             if MappingStore.shared.paused { Rotary.shared.cancel() }
@@ -196,9 +200,13 @@ final class SessionController: ObservableObject {
         }
         if MappingStore.shared.paused {
             MappingStore.shared.receive(gesture)
-        } else if !ScoreStore.shared.consume(gesture),
-                  !ReelsStore.shared.consume(gesture),
-                  !Rotary.shared.consume(gesture, left: snapshot.hand == .left) { MappingStore.shared.receive(gesture) }
+        } else if ScoreStore.shared.consume(gesture) {
+            log.add("Gesture", "Handled by Score")
+        } else if ReelsStore.shared.consume(gesture) {
+            log.add("Gesture", "Handled by Reels")
+        } else if !Rotary.shared.consume(gesture, left: snapshot.hand == .left) {
+            MappingStore.shared.receive(gesture)
+        }
         guard foreground, UserDefaults.standard.object(forKey: Preferences.haptics) as? Bool ?? true else { return }
         switch gesture.kind {
         case .tap, .doubleTap: tapHaptic.impactOccurred()
@@ -220,7 +228,10 @@ final class SessionController: ObservableObject {
 
     func lifecycle(_ state: String) {
         foreground = state == "foreground"
-        if !foreground { ScopeModel.shared.set(false) }
+        if !foreground {
+            ScopeModel.shared.set(false)
+            CommandHistory.shared.flush()
+        }
         if foreground, snapshot.wantsConnection { live.start() }
         bluetoothAuthorization = CBManager.authorization
         core.transport.perform { [core] in core.lifecycle(state) }

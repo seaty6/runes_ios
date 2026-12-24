@@ -64,8 +64,16 @@ struct SettingsView<Advanced: View>: View {
                         }
                         .buttonStyle(.plain)
                         Rule()
+                        NavigationLink { TeslaSettings() } label: {
+                            HStack { Text("Tesla").font(.bodyText); Spacer(); Chevron() }.panelRow()
+                        }.buttonStyle(.plain)
+                        Rule()
                         NavigationLink { DialSettings() } label: {
                             HStack { Text("Rotary dial").font(.bodyText); Spacer(); Chevron() }.panelRow()
+                        }.buttonStyle(.plain)
+                        Rule()
+                        NavigationLink { DiagnosticsPage() } label: {
+                            HStack { Text("Diagnostics").font(.bodyText); Spacer(); Chevron() }.panelRow()
                         }.buttonStyle(.plain)
                         Rule()
                         NavigationLink { ScopeView() } label: {

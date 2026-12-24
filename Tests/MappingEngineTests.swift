@@ -35,6 +35,26 @@ struct MappingEngineTests {
     }
 
     static func main() {
+        var car = MappingProfile.car()
+        precondition(car.dial(2).target == .driver && car.dial(3).target == .passenger)
+        precondition(car.dialOwns(single(.holdIndex)) && car.dialOwns(single(.holdMiddle)))
+        precondition(!car.dialOwns(single(.doubleTapIndex)))
+        precondition(car.gestures.first { $0.motion == .doubleTapMiddle }?.actions == [.tesla(.seatOn)])
+        precondition(car.gestures.first { $0.motion == .doubleTapIndex }?.isLive == false)
+        car.indexDial = nil
+        precondition(!car.dialOwns(single(.holdIndex)) && car.dialOwns(single(.holdMiddle)))
+        let encodedCar = try! JSONEncoder().encode(car)
+        let restored = try! JSONDecoder().decode(MappingProfile.self, from: encodedCar)
+        precondition(restored.dial(3).target == .passenger && restored.dial(2).target == .disabled)
+        let left = CarScale(target: .driver, driver: 20, passenger: 22, volume: nil, maximum: nil)!
+        let right = CarScale(target: .passenger, driver: 20, passenger: 22, volume: nil, maximum: nil)!
+        precondition(left.temperatures(3)! == (21.5, 22))
+        precondition(right.temperatures(-3)! == (20, 20.5))
+        precondition(left.adjusted(50) == 28 && right.adjusted(-50) == 15)
+        precondition(CarScale(target: .driver, driver: 20, passenger: nil, volume: nil, maximum: nil) == nil)
+        let audioScale = CarScale(target: .carVolume, driver: nil, passenger: nil, volume: 10, maximum: 11)!
+        precondition(audioScale.adjusted(30) == 11 && audioScale.temperatures(1) == nil)
+        print("Car profile, priority, climate and volume checks passed")
         // 1. Model rules match the Mac.
         precondition(ComboRules.valid([.holdIndex, .swipeUp, .releaseIndex].steps))
         precondition(!ComboRules.valid([.releaseIndex, .tapIndex].steps), "A release needs a hold")

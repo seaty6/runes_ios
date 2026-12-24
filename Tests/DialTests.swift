@@ -3,6 +3,11 @@ import Foundation
 @main struct DialTests {
     static func main() throws {
         func turn(_ a: Double) -> [Double] { [cos(a * .pi/360),0,sin(a * .pi/360),0] }
+        var throttle = LiveGate()
+        precondition(throttle.maySend(0))
+        throttle.start(0)
+        precondition(!throttle.maySend(0.19) && throttle.maySend(0.2))
+        precondition(throttle.finish(0.5) && !throttle.finish(0.501))
         var dial = DialMath(value: 50, degrees: 2, reverse: false)
         dial.update(turn(160), at: 0)
         dial.update(turn(191).map { -$0 }, at: 0.1)

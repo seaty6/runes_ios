@@ -13,13 +13,19 @@ The helper uses the existing export command and libqrencode. It briefly stages a
 
 The iPhone may ask for a Bluetooth bond. Import stages the identity in the Keychain before connecting. A 32-byte export carries only the host identity. Runes can authenticate the host in compatibility mode but cannot verify a band public key in that case. The 97-byte format also supplies the band public key for verification. Check the selected band. If authentication fails, preserve the Linux setup and inspect the connection status before attempting another enrollment.
 
+## Set up the Model Y
+
+While parked, go to **Settings → Tesla**, enter the VIN and choose **Pair with key card**. The app requests a driver key, which can authorize driving. Review the vehicle prompt and authorize with the key card, then tap Verify. The private key stays on the iPhone in its Keychain. To revoke access remove the key in the vehicle’s Locks settings. Use Connect saved key when returning. Starting a connection requires the phone to be unlocked.
+
+Under **Gestures → Car**, index hold and turn adjusts the driver temperature. Middle hold and turn adjusts the passenger temperature. Enable split climate on the car first. Each pinch reads both temperatures. The other setpoint is retained from that snapshot. Temperature moves by 0.5°C per step, limited to 15–28°C.
+
+Double-tap middle applies the selected seat and heat level from Settings → Tesla. The default is front left, low. Add a Seat heater off action to another gesture if desired. Double-tap index has an empty Apple Shortcut action. Enter the exact Shortcut name and allow notifications for tap-to-run delivery while locked. This build does not send a remote-start command directly.
+
 ## Set a dial
 
-In **Settings → Rotary dial** choose Index or Middle. Start with both shortcut fields empty. Hold a pinch until the dial is ready. Turn by at least six degrees, then release. The value stays between 0 and 100. The default is three degrees per point. A hold without a turn is sent to the regular mapping engine at release. Reserve the other finger for combos requiring immediate hold detection.
+Each profile has two rotate rows in Gestures. Choose a temperature zone, car volume, foreground phone brightness, or Off. A dial owns the hold until disabled. Hold steady until ready, then turn. Sensitivity and direction are in Settings → Rotary dial. The first six degrees filter small movements. Car commands run while turning at up to five requests per second with one outstanding at a time. Slow vehicle responses over 500 ms stop the current dial. Release drops pending values. Already transmitted commands may complete later. The rate of physical changes must be checked on the actual car. Single-launch Shortcuts and phone volume are excluded from the dials.
 
-Enter a Shortcut name exactly. The main action receives the final absolute value once as text on release. Optionally select a second Shortcut for a net decrease. A turn that returns to the initial value does nothing. Left wrist selection mirrors direction. Use Reverse if needed.
-
-To try this safely, create a Shortcut that shows Shortcut Input. Test first with the button in dial settings. For a percentage-based volume action, convert Shortcut Input to a number, divide by 100, then provide the result to Set Volume. Opening Shortcuts takes Runes out of the foreground. Return to Runes for direct launches. When Runes is in the background, allow notifications and tap the latest request to run after authentication. This requires user interaction. Existing web API mappings can make direct requests without launching another app.
+**Settings → Diagnostics** shows the most recent 500 events. Filter by gesture, dial, command, Tesla or band. Freeze pauses display updates while logging continues. To test sensitivity, check the recognized finger and number of steps, then compare vehicle send and acknowledgment timestamps. These times measure app events and vehicle replies. Clear deletes the local event history.
 
 ## Power and diagnostics
 
@@ -31,4 +37,4 @@ The dial is opt-in. Its orientation request lasts only for a pinch, capped at 12
 
 Run Tools/check-dial.sh with Swift available. On Mac use Tools/build-personal.sh with TEAM, DEVICE and BUNDLE in the environment. Keep BUNDLE stable across updates. The script runs synthetic tests and builds a signed Release app and extension with automatic provisioning. It checks both signatures, bundle IDs and device profiles, then archives build/Runes.ipa. Pass --install to deploy and launch the same app.
 
-On hardware, test a stationary pinch, both directions, reversal, a lost release, foreground and locked Shortcuts, a disconnect and reconnect, and EMG start and stop. Verify that the Linux host can reconnect after disconnecting the phone.
+On hardware, test a stationary pinch, both directions, reversal, a lost release, foreground and locked Shortcut handoff, a disconnect and reconnect, and EMG start and stop. Verify that the Linux host can reconnect after disconnecting the phone.

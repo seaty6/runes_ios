@@ -27,9 +27,10 @@ struct MappingsScreen: View {
                     MappingGroup("Spells", caption: "Several gestures in a row. A spell owns its gestures, so their own mappings don’t also run.") {
                         ForEach(Array(store.active.combos.enumerated()), id: \.element.id) { index, mapping in
                             NavigationLink(value: mapping.id) {
-                                MappingRow(mapping: mapping, title: comboTitle(mapping, index), profiles: store.library.profiles, flashed: flashed(mapping.id), suspended: store.isSuspended(mapping))
+                                MappingRow(mapping: mapping, title: comboTitle(mapping, index), profiles: store.library.profiles, flashed: flashed(mapping.id), suspended: store.isSuspended(mapping), dialPriority: store.active.dialOwns(mapping))
                             }
                             .buttonStyle(.plain)
+                            .disabled(store.active.dialOwns(mapping))
                             .swipeToDelete { store.remove(mappingID: mapping.id) }
                             RowDivider()
                         }
@@ -47,12 +48,17 @@ struct MappingsScreen: View {
                         .buttonStyle(.plain)
                     }
                     MappingGroup("Gestures") {
+                        ScaleRow(store: store, finger: 2)
+                        RowDivider()
+                        ScaleRow(store: store, finger: 3)
+                        RowDivider()
                         ForEach(Array(store.active.gestures.enumerated()), id: \.element.id) { index, mapping in
                             if index > 0 { RowDivider() }
                             NavigationLink(value: mapping.id) {
-                                MappingRow(mapping: mapping, profiles: store.library.profiles, flashed: flashed(mapping.id), suspended: store.isSuspended(mapping))
+                                MappingRow(mapping: mapping, profiles: store.library.profiles, flashed: flashed(mapping.id), suspended: store.isSuspended(mapping), dialPriority: store.active.dialOwns(mapping))
                             }
                             .buttonStyle(.plain)
+                            .disabled(store.active.dialOwns(mapping))
                         }
                     }
                     // Not part of any profile: the same steps whichever one is active.
@@ -153,7 +159,8 @@ struct MappingRow: View {
     var flashed = false
     /// A running app holds this mapping's gesture, so it is off for now.
     var suspended = false
-    private var on: Bool { mapping.isLive && !suspended }
+    var dialPriority = false
+    private var on: Bool { mapping.isLive && !suspended && !dialPriority }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -182,10 +189,12 @@ struct MappingRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(on ? "On" : "Off")
+        .opacity(dialPriority ? 0.52 : 1)
         .animation(.standard, value: suspended)
     }
 
     private var summary: String {
+        if dialPriority { return "Rotate takes priority · turn dial off to use" }
         if mapping.actions.isEmpty { return mapping.isCombo && !(mapping.steps.map(ComboRules.valid) ?? false) ? "Add steps and an action" : "Not set" }
         let first = mapping.actions[0].label(profiles: profiles)
         let text = mapping.actions.count == 1 ? first : "\(first) + \(mapping.actions.count - 1) more"
@@ -403,6 +412,7 @@ struct MappingEditor: View {
 
     private func liveText(_ m: Mapping) -> String {
         if m.isLive {
+            if m.actions.contains(where: { $0.kind == .tesla }) { return "Requires an active Tesla connection." }
             if m.actions.contains(where: { $0.kind.needsForeground }) { return "Runs when you make it. Opening apps needs Runes on screen." }
             return "Runs when you make it, also while your phone is locked."
         }
@@ -503,6 +513,11 @@ struct MappingEditor: View {
                 RowDivider()
             }
             Menu {
+                Section("Tesla") {
+                    ForEach(VehicleAction.allCases, id: \.self) { command in
+                        Button(command.rawValue) { edit { $0.actions.append(.tesla(command)) } }
+                    }
+                }
                 ForEach(["Apps", "Send", "Feedback & timing", "Profiles"], id: \.self) { group in
                     Section(group) {
                         ForEach(MappingAction.Kind.allCases.filter { $0.group == group }) { kind in
@@ -590,6 +605,10 @@ private struct ActionEditor: View {
 
     @ViewBuilder private var fields: some View {
         switch action {
+        case .tesla(let command):
+            field("Tesla", "Choose a seat and pair your car in Settings → Tesla.") {
+                ChoiceList(options: VehicleAction.allCases, selected: command, label: { Text($0.rawValue).font(.bodyText) }, choose: { action = .tesla($0) })
+            }
         case .runShortcut(let name):
             field("Shortcut name", "Exactly as it appears in Shortcuts") {
                 TextField("My shortcut", text: Binding(get: { name }, set: { action = .runShortcut($0) }))
@@ -833,6 +852,7 @@ extension MappingAction.Kind {
         case .wait: .hourglass
         case .changeProfile: .house
         case .moveProfile: .arrowDown
+        case .tesla: .rotateCcw
         case .spotify: .music
         }
     }

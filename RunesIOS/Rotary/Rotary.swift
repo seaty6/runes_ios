@@ -6,20 +6,31 @@ import UIKit
 enum ShortcutDelivery {
     static let identifier = "runes.pending.shortcut"
 
-    static func send(_ name: String, value: Int? = nil) async {
+    static func send(_ name: String, value: Int? = nil) async -> Bool {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty else { return false }
         let request = ShortcutRequest(name: clean, value: value)
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
         if UIApplication.shared.applicationState == .active, let url = request.url,
-           await UIApplication.shared.open(url) { return }
+           await UIApplication.shared.open(url) {
+            CommandHistory.shared.add("Command", "Handed off to Shortcuts")
+            return true
+        }
         let note = UNMutableNotificationContent()
         note.title = "Run Shortcut"
         note.body = "Tap to open Shortcuts and run “\(clean)”" + (value.map { " with \($0)" } ?? "")
-        guard let payload = try? JSONEncoder().encode(request) else { return }
+        guard let payload = try? JSONEncoder().encode(request) else { return false }
         note.userInfo = ["shortcut": payload]
-        try? await center.add(UNNotificationRequest(identifier: identifier, content: note, trigger: nil))
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            CommandHistory.shared.add("Command", "Shortcut needs notification permission")
+            return false
+        }
+        do { try await center.add(UNNotificationRequest(identifier: identifier, content: note, trigger: nil)) }
+        catch { return false }
+        CommandHistory.shared.add("Command", "Shortcut queued for notification tap")
+        return true
     }
 
     static func tapped(_ data: Data) async {
@@ -27,7 +38,8 @@ enum ShortcutDelivery {
               let url = request.url else { return }
         for _ in 0..<50 {
             if UIApplication.shared.applicationState == .active {
-                _ = await UIApplication.shared.open(url)
+                let accepted = await UIApplication.shared.open(url)
+                CommandHistory.shared.add("Command", accepted ? "Notification opened Shortcuts" : "Shortcut handoff failed")
                 return
             }
             try? await Task.sleep(for: .milliseconds(100))
@@ -39,71 +51,138 @@ enum ShortcutDelivery {
 final class Rotary: ObservableObject {
     static let shared = Rotary()
     private let prefs = UserDefaults.standard
-    @Published var finger = UserDefaults.standard.integer(forKey: "dial.finger") {
-        didSet { cancel(); prefs.set(finger, forKey: "dial.finger") }
-    }
     @Published var degrees = UserDefaults.standard.object(forKey: "dial.degrees") as? Double ?? 3 {
         didSet { prefs.set(degrees, forKey: "dial.degrees") }
     }
     @Published var reverse = UserDefaults.standard.bool(forKey: "dial.reverse") {
         didSet { prefs.set(reverse, forKey: "dial.reverse") }
     }
-    @Published var clockwise = UserDefaults.standard.string(forKey: "dial.cw") ?? "" {
-        didSet { prefs.set(clockwise, forKey: "dial.cw") }
-    }
-    @Published var counter = UserDefaults.standard.string(forKey: "dial.ccw") ?? "" {
-        didSet { prefs.set(counter, forKey: "dial.ccw") }
-    }
-    @Published private(set) var value = UserDefaults.standard.object(forKey: "dial.value") as? Int ?? 50
+    @Published private(set) var value = 50
     @Published private(set) var held = false
     @Published private(set) var ready = false
+    @Published private(set) var label = "—"
+    @Published private(set) var target = ScaleTarget.disabled
+    @Published private(set) var message = ""
     var onDemand: ((Bool) -> Void)?
     private var math: DialMath?
     private var hold: BandGesture?
-    private var start = 50
+    private var scale: CarScale?
     private var timeout: Task<Void, Never>?
+    private var drive: Task<Void, Never>?
+    private var newest = 0
+    private var sent = 0
+    private var lastSample: TimeInterval?
+    private var generation = 0
+    private var lastBrightness: TimeInterval = 0
+    private var screen: UIScreen? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.screen
+    }
 
     func cancel() {
-        timeout?.cancel()
-        if held { onDemand?(false) }
-        held = false; ready = false; math = nil; hold = nil
-        value = prefs.object(forKey: "dial.value") as? Int ?? 50
+        generation += 1
+        timeout?.cancel(); drive?.cancel()
+        if held {
+            onDemand?(false)
+            CommandHistory.shared.add("Dial", "Stopped · " + target.rawValue)
+        }
+        held = false; ready = false; math = nil; hold = nil; scale = nil
+        lastSample = nil; newest = 0; sent = 0
+    }
+
+    private func stop(_ reason: String) {
+        CommandHistory.shared.add("Dial", reason)
+        message = reason
+        cancel()
     }
 
     func orientation(_ sample: [Double], at time: Double) {
-        guard held else { return }
+        guard held, math != nil else { return }
+        if let previous = lastSample, time - previous > 0.5 {
+            stop("Motion below 2 Hz · pinch again")
+            return
+        }
+        lastSample = time
         math?.update(sample, at: time)
-        if let math {
-            if ready != math.ready { ready = math.ready }
-            if value != math.value { value = math.value }
+        guard let math, math.ready else { return }
+        if !ready {
+            ready = true
+            CommandHistory.shared.add("Dial", "Ready · " + target.rawValue)
+        }
+        if let scale {
+            if newest != math.value - 50 {
+                CommandHistory.shared.add("Dial", "\(math.value - 50) steps · \(scale.label(math.value - 50))")
+            }
+            newest = math.value - 50
+            let display = scale.label(newest)
+            if label != display { label = display; value = scale.percent(newest) }
+        } else if target == .brightness, math.turned, time - lastBrightness >= 0.033 {
+            guard let screen else { stop("Brightness needs Runes on screen"); return }
+            lastBrightness = time
+            if math.value != value {
+                value = math.value
+                label = "\(value)%"
+                screen.brightness = CGFloat(value) / 100
+                CommandHistory.shared.add("Dial", "Phone brightness · " + label)
+            }
+        }
+    }
+
+    private func stream(_ id: Int, inverted: Bool) async {
+        let car = VehicleControl.shared
+        let baseline = await car.baseline(target)
+        guard id == generation, !Task.isCancelled else { return }
+        guard let baseline else { stop(car.status); return }
+        scale = baseline
+        label = baseline.label(0); value = baseline.percent(0)
+        math = DialMath(value: 50, degrees: degrees, reverse: inverted)
+        var gate = LiveGate()
+        while id == generation && !Task.isCancelled {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let lastSample, now - lastSample > 0.5 { stop("Motion below 2 Hz · pinch again"); return }
+            if newest != sent, gate.maySend(now) {
+                let step = newest
+                if baseline.adjusted(step) != baseline.adjusted(sent) {
+                    gate.start(now)
+                    let ok = await car.apply(baseline, steps: step)
+                    guard id == generation, !Task.isCancelled else { return }
+                    guard ok, gate.finish(ProcessInfo.processInfo.systemUptime) else {
+                        stop("Car dial paused · check Tesla settings")
+                        return
+                    }
+                }
+                sent = step
+            }
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
         }
     }
 
     func consume(_ event: BandGesture, left: Bool) -> Bool {
-        guard finger == 2 || finger == 3 else { return false }
-        if event.kind == .holdBegan, event.finger == UInt64(finger) {
+        if event.kind == .holdBegan, event.finger == 2 || event.finger == 3 {
+            let selected = MappingStore.shared.active.dial(event.finger).target
+            guard selected != .disabled else { return false }
             cancel()
-            start = value; hold = event; held = true
-            math = DialMath(value: start, degrees: degrees, reverse: reverse != left)
+            let id = generation
+            CommandHistory.shared.add("Dial", "\(event.fingerName) · \(selected.rawValue) · \(Int(degrees))° per step")
+            target = selected; hold = event; held = true; label = "—"; message = ""
+            let inverted = reverse != left
+            if selected.vehicle {
+                drive = Task { [weak self] in await self?.stream(id, inverted: inverted) }
+            } else {
+                guard let screen else { stop("Brightness needs Runes on screen"); return true }
+                value = Int((screen.brightness * 100).rounded())
+                label = "\(value)%"
+                math = DialMath(value: value, degrees: degrees, reverse: inverted)
+            }
             onDemand?(true)
             timeout = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                self?.cancel()
+                if self?.generation == id { self?.cancel() }
             }
             return true
         }
         guard let hold, event.kind == .holdEnded, event.finger == hold.finger else { return false }
-        let result = value
-        let turned = math?.turned == true
-        let name = result < start && !counter.isEmpty ? counter : clockwise
-        if turned { prefs.set(result, forKey: "dial.value") }
         cancel()
-        if !turned {
-            MappingStore.shared.receive(hold)
-            MappingStore.shared.receive(event)
-        } else if result != start {
-            Task { await ShortcutDelivery.send(name, value: result) }
-        }
         return true
     }
 }
@@ -120,11 +199,64 @@ struct RotaryFace: View {
                 Capsule().fill(.secondary).frame(width: 1.5, height: tick % 5 == 0 ? 12 : 5)
                     .offset(y: -87).rotationEffect(.degrees(-135 + 13.5 * Double(tick)))
             }
-            VStack {
-                Text("\(dial.value)").font(.system(size: 52, weight: .medium, design: .rounded)).monospacedDigit()
-                Text(dial.held ? (dial.ready ? "Turn wrist" : "Acquiring…") : "Pinch to turn").font(.caption)
+            VStack(spacing: 6) {
+                Text(dial.target == .disabled ? "Live control" : dial.target.rawValue).font(.caption)
+                Text(dial.label).font(.system(size: 38, weight: .medium, design: .rounded)).monospacedDigit()
+                Text(dial.held ? (dial.ready ? "Turn wrist" : "Connecting…") : "Pinch to turn").font(.caption)
             }
         }.frame(width: 204, height: 204).padding(10)
+    }
+}
+
+struct ScaleRow: View {
+    @ObservedObject var store: MappingStore
+    let finger: UInt64
+    @State private var editing = false
+    var body: some View {
+        let title = finger == 2 ? "Index hold + rotate" : "Middle hold + rotate"
+        Button { editing = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "dial.medium").frame(width: 32)
+                VStack(alignment: .leading) {
+                    Text(title).font(.bodyText)
+                    Text(store.active.dial(finger).target.rawValue).font(.caption).foregroundStyle(Color.muted)
+                }
+                Spacer()
+                Chevron()
+            }.panelRow(height: Metric.rowTall)
+        }.buttonStyle(.plain)
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                List {
+                    Section("Tesla") {
+                        option(.driver)
+                        option(.passenger)
+                        option(.carVolume)
+                    }
+                    Section("iPhone") { option(.brightness) }
+                    Section { option(.disabled) } footer: {
+                        Text("Live controls only. Choose a Shortcut on a tap instead. Car controls require a connected Tesla. Phone brightness requires Runes on screen.")
+                    }
+                }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } } }
+            }.presentationDetents([.medium, .large])
+        }
+    }
+    private func option(_ choice: ScaleTarget) -> some View {
+        Button {
+            store.update { lib in
+                guard let i = lib.profiles.firstIndex(where: { $0.id == lib.activeID }) else { return }
+                if finger == 2 { lib.profiles[i].indexDial = DialBinding(target: choice) }
+                else { lib.profiles[i].middleDial = DialBinding(target: choice) }
+            }
+            editing = false
+        } label: {
+            HStack {
+                Text(choice.rawValue).foregroundStyle(.primary)
+                Spacer()
+                if store.active.dial(finger).target == choice { Image(systemName: "checkmark") }
+            }
+        }
     }
 }
 
@@ -134,29 +266,12 @@ struct DialSettings: View {
         Form {
             Section {
                 RotaryFace(dial: dial).frame(maxWidth: .infinity)
-                Picker("Pinch", selection: $dial.finger) {
-                    Text("Off").tag(0)
-                    Text("Index").tag(2)
-                    Text("Middle").tag(3)
-                }.pickerStyle(.segmented)
+                if !dial.message.isEmpty { Text(dial.message).font(.footnote) }
                 Toggle("Reverse direction", isOn: $dial.reverse)
                 Stepper("\(Int(dial.degrees))° per step", value: $dial.degrees, in: 1...12, step: 1)
             } footer: {
-                Text("Hold still until the dial is ready, then turn. A plain hold runs its usual mapping on release. Only the selected pinch requests orientation, for up to 12 seconds. Other motion mappings and the Mac relay can keep sensors on.")
+                Text("Choose a live control for each finger in Gestures. Rotate takes priority over a plain hold. Hold until ready, then turn. Orientation is requested for up to 12 seconds per pinch. Other motion mappings and the Mac relay can keep sensors on.")
             }
-            Section {
-                TextField("Shortcut name", text: $dial.clockwise)
-                TextField("Counterclockwise override (optional)", text: $dial.counter)
-                Button("Allow Lock Screen notifications") { MappingStore.shared.requestNotificationPermission() }
-                Button("Test with \(dial.value)") {
-                    Task { await ShortcutDelivery.send(dial.clockwise, value: dial.value) }
-                }.disabled(dial.clockwise.isEmpty)
-            } header: { Text("Apple Shortcuts") } footer: {
-                Text("Enter the exact name. Release to send the final 0–100 value once as Shortcut Input (text). Leave both blank to practice. With Runes in the background, tap the latest notification and unlock to run.")
-            }
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
-        }
-        .navigationTitle("Rotary dial")
-        .onChange(of: dial.finger) { _, new in if new != 0 { MappingStore.shared.requestNotificationPermission() } }
+        }.navigationTitle("Rotary dial")
     }
 }

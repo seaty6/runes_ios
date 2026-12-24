@@ -34,7 +34,7 @@ final class MappingStore: ObservableObject {
         reserved = gestures
         configureEngine()
     }
-    func isSuspended(_ mapping: Mapping) -> Bool { mapping.uses(reserved) }
+    func isSuspended(_ mapping: Mapping) -> Bool { mapping.uses(reserved) || active.dialOwns(mapping) }
     /// The switch-controls combo, while an app runs and the regular controls have the band
     /// (`ControlSwitch`). Nil the rest of the time: the running app listens for it instead.
     var switchMapping: Mapping? { didSet { if switchMapping != oldValue { configureEngine() } } }
@@ -42,7 +42,7 @@ final class MappingStore: ObservableObject {
     func setSwitchControls(_ combo: SwitchCombo?) { update { $0.switchControls = combo } }
     private func configureEngine() {
         let wanted = motionWanted
-        engine.configure(SwitchControls.adding(switchMapping, to: library.active.mappings.filter { !$0.uses(reserved) }))
+        engine.configure(SwitchControls.adding(switchMapping, to: library.active.mappings.filter { !isSuspended($0) }))
         if motionWanted != wanted { onMotionDemand?(motionWanted) }
         stopTickerIfIdle()
     }
@@ -87,8 +87,16 @@ final class MappingStore: ObservableObject {
         var saved = MappingLibrary.initial
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode(MappingLibrary.self, from: Self.migrate(data)) { saved = decoded.normalized() }
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "car.installed.v1") {
+            if !saved.profiles.contains(where: { $0.id == "runes-car" }) { saved.profiles.append(.car()) }
+            if let data = try? JSONEncoder().encode(saved) {
+                defaults.set(data, forKey: Self.key)
+                defaults.set(true, forKey: "car.installed.v1")
+            }
+        }
         library = saved
-        engine.configure(saved.active.mappings)
+        engine.configure(saved.active.mappings.filter { !saved.active.dialOwns($0) })
     }
 
     #if DEBUG
@@ -106,7 +114,15 @@ final class MappingStore: ObservableObject {
     func update(_ change: (inout MappingLibrary) -> Void) {
         var next = library
         change(&next)
+        if next.activeID != library.activeID || next.active.indexDial != library.active.indexDial || next.active.middleDial != library.active.middleDial {
+            Rotary.shared.cancel()
+        }
+        let changed = next.activeID != library.activeID
         library = next.normalized()
+        if changed && !previewOnly {
+            CommandHistory.shared.add("Command", "Selected profile · " + active.name)
+            VehicleControl.shared.profileChanged(library.active)
+        }
         save()
     }
     func save(_ mapping: Mapping) {
@@ -221,6 +237,9 @@ final class MappingStore: ObservableObject {
         for event in events {
             switch event {
             case .input(let input):
+                if input.step.gesture.isMotion || input.step.gesture.isAir {
+                    CommandHistory.shared.add("Gesture", input.step.name)
+                }
                 recent = Array((recent + [RecentGesture(id: input.id, step: input.step)]).suffix(5))
             case .fire(let id, let inputs):
                 if id == SwitchControls.mappingID {
@@ -248,8 +267,20 @@ final class MappingStore: ObservableObject {
         Task { @MainActor in
             var failed = false
             for action in actions {
-                if failed, case .notify = action { continue }
-                if await !perform(action, from: mapping) { failed = true }
+                let log = CommandHistory.shared
+                let label = action.kind.title
+                if failed, case .notify = action { log.add("Command", "Skipped notification after failure"); continue }
+                if action.kind.needsForeground && action.kind != .runShortcut && !foreground {
+                    log.add("Command", "\(label) · skipped in background")
+                    continue
+                }
+                let began = ProcessInfo.processInfo.systemUptime
+                let source = mapping?.motion?.name ?? (mapping == nil ? "Manual" : "Combo")
+                log.add("Command", "\(source) → \(label)")
+                let ok = await perform(action, from: mapping)
+                let ms = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+                log.add("Command", "\(label) · \(ok ? "submitted" : "failed") · \(ms) ms")
+                if !ok { failed = true }
             }
         }
     }
@@ -262,9 +293,10 @@ final class MappingStore: ObservableObject {
         if action.kind != .runShortcut && action.kind.needsForeground && !foreground { return true }
         switch action {
         case .openURL(let text):
-            if let url = URL(string: text.trimmingCharacters(in: .whitespaces)) { _ = await UIApplication.shared.open(url) }
+            guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)) else { return false }
+            return await UIApplication.shared.open(url)
         case .runShortcut(let name):
-            await ShortcutDelivery.send(name)
+            return await ShortcutDelivery.send(name)
         case .apiCall(let method, let text, let headers, let body, let timeoutMs):
             guard let url = URL(string: text) else { return false }
             var request = URLRequest(url: url, timeoutInterval: Double(timeoutMs) / 1000)
@@ -281,7 +313,7 @@ final class MappingStore: ObservableObject {
             let content = UNMutableNotificationContent()
             content.title = title.isEmpty ? "Runes" : title
             content.body = body
-            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) } catch { return false }
         case .copyText(let text):
             UIPasteboard.general.string = text
         case .haptic(let style):
@@ -296,6 +328,8 @@ final class MappingStore: ObservableObject {
             try? await Task.sleep(for: .milliseconds(ms))
         case .changeProfile(let id):
             if library.profiles.contains(where: { $0.id == id }) { selectProfile(id) }
+        case .tesla(let command):
+            return await VehicleControl.shared.perform(command)
         case .spotify(let command):
             let task = UIApplication.shared.beginBackgroundTask(withName: "Spotify")
             defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }

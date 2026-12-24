@@ -252,6 +252,33 @@ enum SpotifyCommand: String, Codable, CaseIterable, Sendable {
 }
 
 /// One thing the phone does. A mapping runs one of these, or several in order.
+enum VehicleAction: String, Codable, CaseIterable, Sendable {
+    case seatOn = "Seat heater on"
+    case seatOff = "Seat heater off"
+    case climateOn = "Climate on"
+    case climateOff = "Climate off"
+    case wheelOn = "Steering wheel heat on"
+    case wheelOff = "Steering wheel heat off"
+    case playPause = "Play or pause"
+    case next = "Next track"
+    case previous = "Previous track"
+}
+
+enum ScaleTarget: String, Codable, CaseIterable, Sendable {
+    case disabled = "Off"
+    case driver = "Driver temperature"
+    case passenger = "Passenger temperature"
+    case carVolume = "Car volume"
+    case brightness = "Phone brightness"
+
+    var vehicle: Bool { self == .driver || self == .passenger || self == .carVolume }
+    var climate: Bool { self == .driver || self == .passenger }
+}
+
+struct DialBinding: Codable, Hashable, Sendable {
+    var target: ScaleTarget = .disabled
+}
+
 enum MappingAction: Codable, Hashable, Sendable {
     case openURL(String)
     case runShortcut(String)
@@ -263,9 +290,10 @@ enum MappingAction: Codable, Hashable, Sendable {
     case changeProfile(String)
     case moveProfile(ProfileDirection)
     case spotify(SpotifyCommand)
+    case tesla(VehicleAction)
 
     enum Kind: String, CaseIterable, Identifiable, Sendable {
-        case runShortcut, openURL, spotify, apiCall, notify, copyText, haptic, wait, changeProfile, moveProfile
+        case tesla, runShortcut, openURL, spotify, apiCall, notify, copyText, haptic, wait, changeProfile, moveProfile
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -279,10 +307,12 @@ enum MappingAction: Codable, Hashable, Sendable {
             case .changeProfile: "Switch to profile"
             case .moveProfile: "Next or previous profile"
             case .spotify: "Control Spotify"
+            case .tesla: "Tesla action"
             }
         }
         var group: String {
             switch self {
+            case .tesla: "Tesla"
             case .runShortcut, .openURL, .spotify: "Apps"
             case .apiCall, .notify, .copyText: "Send"
             case .haptic, .wait: "Feedback & timing"
@@ -302,6 +332,7 @@ enum MappingAction: Codable, Hashable, Sendable {
             case .wait: .wait(ms: 500)
             case .changeProfile: .changeProfile("")
             case .moveProfile: .moveProfile(.down)
+            case .tesla: .tesla(.seatOn)
             case .spotify: .spotify(.playPause)
             }
         }
@@ -318,6 +349,7 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .wait: .wait
         case .changeProfile: .changeProfile
         case .moveProfile: .moveProfile
+        case .tesla: .tesla
         case .spotify: .spotify
         }
     }
@@ -333,6 +365,7 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .wait(let ms): return ms % 1000 == 0 ? "Wait \(ms / 1000) s" : "Wait \(String(format: "%.1f", Double(ms) / 1000)) s"
         case .changeProfile(let id): return "Switch to \(profiles.first { $0.id == id }?.name ?? "a profile")"
         case .moveProfile(let direction): return direction == .down ? "Next profile" : "Previous profile"
+        case .tesla(let command): return "Tesla · \(command.rawValue)"
         case .spotify(let command): return "Spotify: \(command.title)"
         }
     }
@@ -361,7 +394,7 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .copyText(let text): return text.isEmpty ? "Enter the text to copy." : nil
         case .wait(let ms): return (50...30_000).contains(ms) ? nil : "Wait 0.05–30 seconds."
         case .changeProfile(let id): return id.isEmpty ? "Choose a profile." : nil
-        case .haptic, .moveProfile, .spotify: return nil
+        case .haptic, .moveProfile, .spotify, .tesla: return nil
         }
     }
 }
@@ -424,6 +457,27 @@ struct MappingProfile: Codable, Identifiable, Hashable, Sendable {
     var name: String
     var icon: String
     var mappings: [Mapping]
+    var indexDial: DialBinding?
+    var middleDial: DialBinding?
+
+    func dial(_ finger: UInt64) -> DialBinding {
+        (finger == 2 ? indexDial : middleDial) ?? DialBinding()
+    }
+
+    func dialOwns(_ mapping: Mapping) -> Bool {
+        (dial(2).target != .disabled && mapping.uses([.holdIndex, .releaseIndex])) ||
+        (dial(3).target != .disabled && mapping.uses([.holdMiddle, .releaseMiddle]))
+    }
+
+    static func car() -> MappingProfile {
+        var p = MappingProfile(id: "runes-car", name: "Car", icon: "car", mappings: [
+            Mapping(id: GestureKind.doubleTapMiddle.rawValue, enabled: true, actions: [.tesla(.seatOn)]),
+            Mapping(id: GestureKind.doubleTapIndex.rawValue, enabled: true, actions: [.runShortcut("")])
+        ]).normalized()
+        p.indexDial = DialBinding(target: .driver)
+        p.middleDial = DialBinding(target: .passenger)
+        return p
+    }
 
     static func new(name: String, icon: String = "home") -> MappingProfile {
         MappingProfile(id: UUID().uuidString.lowercased(), name: name, icon: icon, mappings: []).normalized()
@@ -469,4 +523,43 @@ struct MappingLibrary: Codable, Sendable {
 struct SwitchCombo: Codable, Hashable, Sendable {
     var steps: [ComboStep]
     var intervalMs = ComboRules.defaultTime
+}
+
+/// Set both temperatures from one fresh snapshot. The opposite zone stays unchanged.
+struct CarScale {
+    let target: ScaleTarget
+    private let driver: Double
+    private let passenger: Double
+    private let base: Double
+    private let maximum: Double
+
+    init?(target: ScaleTarget, driver: Double?, passenger: Double?, volume: Double?, maximum: Double?) {
+        self.target = target
+        if target.climate {
+            guard let d = driver, let p = passenger, (15...30).contains(d), (15...30).contains(p) else { return nil }
+            self.driver = d; self.passenger = p
+            base = target == .driver ? d : p
+            self.maximum = 28
+        } else {
+            guard target == .carVolume, let v = volume, let max = maximum, (1...11).contains(max), (0...max).contains(v) else { return nil }
+            self.driver = 0; self.passenger = 0
+            base = v; self.maximum = max
+        }
+    }
+    func adjusted(_ steps: Int) -> Double {
+        if steps == 0 { return base }
+        if target.climate { return min(28, max(15, base + Double(steps) * 0.5)) }
+        return min(maximum, max(0, base + Double(steps) * 0.1))
+    }
+    func temperatures(_ steps: Int) -> (Double, Double)? {
+        guard target.climate else { return nil }
+        return target == .driver ? (adjusted(steps), passenger) : (driver, adjusted(steps))
+    }
+    func percent(_ steps: Int) -> Int {
+        let low = target.climate ? 15.0 : 0
+        return max(0, min(100, Int(((adjusted(steps) - low) / (maximum - low) * 100).rounded())))
+    }
+    func label(_ steps: Int) -> String {
+        target.climate ? String(format: "%.1f°C", adjusted(steps)) : "\(percent(steps))%"
+    }
 }

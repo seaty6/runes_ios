@@ -86,3 +86,10 @@ struct ShortcutRequest: Codable {
         return components.url
     }
 }
+
+struct LiveGate {
+    private var started = -Double.infinity
+    mutating func start(_ time: Double) { started = time }
+    func maySend(_ time: Double) -> Bool { time - started >= 0.2 }
+    func finish(_ time: Double) -> Bool { time - started <= 0.5 }
+}

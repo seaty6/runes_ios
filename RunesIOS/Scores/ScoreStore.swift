@@ -151,6 +151,7 @@ final class ScoreStore: ObservableObject {
             guard case .fire(let id, _) = event, game.live else { continue }
             if id == SwitchControls.mappingID { ControlSwitch.shared.toggle(); continue }
             guard let action = controls.action(forMapping: id) else { continue }
+            CommandHistory.shared.add("Command", "Score · " + action.title)
             if let alert = game.apply(action) { changed(alert: alert) }
         }
     }

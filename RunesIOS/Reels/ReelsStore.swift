@@ -109,7 +109,10 @@ final class ReelsStore: ObservableObject {
         onReserve?(reservedNow)
     }
 
-    func perform(_ command: ReelsCommand) { onCommand?(command) }
+    func perform(_ command: ReelsCommand) {
+        CommandHistory.shared.add("Command", "Reels · " + command.title)
+        onCommand?(command)
+    }
 
     /// Takes a band gesture that is one of Reels' while its screen is in front.
     /// Returns false to let mappings handle it.

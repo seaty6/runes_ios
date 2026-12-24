@@ -35,6 +35,7 @@ struct HomeView: View {
             .accessibilityValue(link.title)
             .accessibilityHint(link == .disconnected ? "Retries the connection." : "")
             .disabled(link != .disconnected)
+            if !dial.message.isEmpty { Text(dial.message).font(.caption).foregroundStyle(.secondary) }
             Spacer(minLength: 20)
             HStack(spacing: 12) {
                 HomeCard(title: "Apps", action: actions.openApplications) { AppsMark() }
