@@ -546,8 +546,24 @@ struct CarScale {
             base = v; self.maximum = max
         }
     }
+    // Stop accumulating wrist travel at the climate limits so a reversal
+    // immediately moves away from the end of the scale.
+    var dialLimits: ClosedRange<Int> {
+        if target == .driver {
+            let start = Int((base * 1.8 + 32).rounded())
+            return (50 + min(0, 59 - start))...(50 + max(0, 82 - start))
+        }
+        if target == .passenger {
+            return (50 + min(0, Int(floor((15 - base) * 2))))...(50 + max(0, Int(ceil((28 - base) * 2))))
+        }
+        return 0...100
+    }
     func adjusted(_ steps: Int) -> Double {
         if steps == 0 { return base }
+        if target == .driver {
+            let fahrenheit = (base * 1.8 + 32).rounded() + Double(steps)
+            return min(28, max(15, (fahrenheit - 32) / 1.8))
+        }
         if target.climate { return min(28, max(15, base + Double(steps) * 0.5)) }
         return min(maximum, max(0, base + Double(steps) * 0.1))
     }
@@ -560,6 +576,7 @@ struct CarScale {
         return max(0, min(100, Int(((adjusted(steps) - low) / (maximum - low) * 100).rounded())))
     }
     func label(_ steps: Int) -> String {
-        target.climate ? String(format: "%.1f°C", adjusted(steps)) : "\(percent(steps))%"
+        if target == .driver { return String(format: "%.0f°F", adjusted(steps) * 1.8 + 32) }
+        return target.climate ? String(format: "%.1f°C", adjusted(steps)) : "\(percent(steps))%"
     }
 }

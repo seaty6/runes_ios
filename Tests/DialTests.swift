@@ -3,6 +3,18 @@ import Foundation
 @main struct DialTests {
     static func main() throws {
         func turn(_ a: Double) -> [Double] { [cos(a * .pi/360),0,sin(a * .pi/360),0] }
+        var trend = TemperatureTrend()
+        let trace = [80,81,82,80,80,82,81,81,81,80]
+        let output = trace.enumerated().map { i, value in
+            80 + trend.update(value - 80, at: Double(i) / 10)
+        }
+        precondition(output == [80,81,82,82,82,82,82,82,81,80])
+        var warm = DialMath(value: 50, degrees: 3, reverse: false, limits: 29...52)
+        warm.update(turn(0), at: 0)
+        warm.update(turn(30), at: 0.1)
+        precondition(warm.value == 52)
+        warm.update(turn(26), at: 0.2)
+        precondition(warm.value == 51)
         var throttle = LiveGate()
         precondition(throttle.maySend(0))
         throttle.start(0)

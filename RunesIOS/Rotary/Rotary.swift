@@ -69,6 +69,7 @@ final class Rotary: ObservableObject {
     private var scale: CarScale?
     private var timeout: Task<Void, Never>?
     private var drive: Task<Void, Never>?
+    private var trend = TemperatureTrend()
     private var newest = 0
     private var sent = 0
     private var lastSample: TimeInterval?
@@ -79,6 +80,8 @@ final class Rotary: ObservableObject {
             .first { $0.activationState == .foregroundActive }?.screen
     }
 
+    func clearMessage() { if !message.isEmpty { message = "" } }
+
     func cancel() {
         generation += 1
         timeout?.cancel(); drive?.cancel()
@@ -87,6 +90,7 @@ final class Rotary: ObservableObject {
             CommandHistory.shared.add("Dial", "Stopped · " + target.rawValue)
         }
         held = false; ready = false; math = nil; hold = nil; scale = nil
+        trend = TemperatureTrend()
         lastSample = nil; newest = 0; sent = 0
     }
 
@@ -98,6 +102,7 @@ final class Rotary: ObservableObject {
 
     func orientation(_ sample: [Double], at time: Double) {
         guard held, math != nil else { return }
+        if let previous = lastSample, time < previous { return }
         if let previous = lastSample, time - previous > 0.5 {
             stop("Motion below 2 Hz · pinch again")
             return
@@ -110,10 +115,12 @@ final class Rotary: ObservableObject {
             CommandHistory.shared.add("Dial", "Ready · " + target.rawValue)
         }
         if let scale {
-            if newest != math.value - 50 {
-                CommandHistory.shared.add("Dial", "\(math.value - 50) steps · \(scale.label(math.value - 50))")
+            let raw = math.value - 50
+            let step = target.climate ? trend.update(raw, at: time) : raw
+            if newest != step {
+                CommandHistory.shared.add("Dial", "\(step) steps · \(scale.label(step))")
             }
-            newest = math.value - 50
+            newest = step
             let display = scale.label(newest)
             if label != display { label = display; value = scale.percent(newest) }
         } else if target == .brightness, math.turned, time - lastBrightness >= 0.033 {
@@ -135,7 +142,7 @@ final class Rotary: ObservableObject {
         guard let baseline else { stop(car.status); return }
         scale = baseline
         label = baseline.label(0); value = baseline.percent(0)
-        math = DialMath(value: 50, degrees: degrees, reverse: inverted)
+        math = DialMath(value: 50, degrees: degrees, reverse: inverted, limits: baseline.dialLimits)
         var gate = LiveGate()
         while id == generation && !Task.isCancelled {
             let now = ProcessInfo.processInfo.systemUptime
@@ -159,6 +166,7 @@ final class Rotary: ObservableObject {
 
     func consume(_ event: BandGesture, left: Bool) -> Bool {
         if event.kind == .holdBegan, event.finger == 2 || event.finger == 3 {
+            if hold?.finger == event.finger { return true }
             let selected = MappingStore.shared.active.dial(event.finger).target
             guard selected != .disabled else { return false }
             cancel()

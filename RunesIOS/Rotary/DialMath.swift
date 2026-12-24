@@ -12,8 +12,10 @@ struct DialMath {
     private(set) var turned = false
     let degrees: Double
     let reverse: Bool
+    let limits: ClosedRange<Int>
 
-    init(value: Int, degrees: Double, reverse: Bool) {
+    init(value: Int, degrees: Double, reverse: Bool, limits: ClosedRange<Int> = 0...100) {
+        self.limits = limits
         self.value = min(100, max(0, value))
         self.degrees = min(12, max(1, degrees))
         self.reverse = reverse
@@ -38,9 +40,9 @@ struct DialMath {
         if !turned && abs(travel) < 6 { return }
         let steps = Int(remainder / degrees)
         if steps != 0 { turned = true }
-        value = min(100, max(0, value + steps))
+        value = min(limits.upperBound, max(limits.lowerBound, value + steps))
         remainder -= Double(steps) * degrees
-        if (value == 100 && remainder > 0) || (value == 0 && remainder < 0) { remainder = 0 }
+        if (value == limits.upperBound && remainder > 0) || (value == limits.lowerBound && remainder < 0) { remainder = 0 }
     }
 }
 
@@ -92,4 +94,25 @@ struct LiveGate {
     mutating func start(_ time: Double) { started = time }
     func maySend(_ time: Double) -> Bool { time - started >= 0.2 }
     func finish(_ time: Double) -> Bool { time - started <= 0.5 }
+}
+
+/// Follow a turn immediately, but require a sustained change of direction
+/// before displaying or transmitting a retreat toward the initial setpoint.
+struct TemperatureTrend {
+    private var accepted = 0
+    private var direction = 0
+    private var reversingSince: Double?
+
+    mutating func update(_ step: Int, at time: Double) -> Int {
+        let movement = (step - accepted).signum()
+        if movement == 0 { reversingSince = nil; return accepted }
+        if movement == -direction {
+            if reversingSince == nil { reversingSince = time }
+            guard let start = reversingSince, time - start >= 0.16 else { return accepted }
+        }
+        reversingSince = nil
+        direction = movement
+        accepted = step
+        return accepted
+    }
 }

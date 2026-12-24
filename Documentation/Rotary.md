@@ -17,7 +17,7 @@ The iPhone may ask for a Bluetooth bond. Import stages the identity in the Keych
 
 While parked, go to **Settings → Tesla**, enter the VIN and choose **Pair with key card**. The app requests a driver key, which can authorize driving. Review the vehicle prompt and authorize with the key card, then tap Verify. The private key stays on the iPhone in its Keychain. To revoke access remove the key in the vehicle’s Locks settings. Use Connect saved key when returning. Starting a connection requires the phone to be unlocked.
 
-Under **Gestures → Car**, index hold and turn adjusts the driver temperature. Middle hold and turn adjusts the passenger temperature. Enable split climate on the car first. Each pinch reads both temperatures. The other setpoint is retained from that snapshot. Temperature moves by 0.5°C per step, limited to 15–28°C.
+Under **Gestures → Car**, index hold and turn adjusts the driver temperature. Middle hold and turn adjusts the passenger temperature. Enable split climate on the car first. Each pinch reads both temperatures. The other setpoint is retained from that snapshot. Driver temperature moves in 1°F steps and passenger temperature in 0.5°C steps. Both use the same 15–28°C limits (about 59–82°F). A change of direction must persist for 160 ms.
 
 Double-tap middle applies the selected seat and heat level from Settings → Tesla. The default is front left, low. Add a Seat heater off action to another gesture if desired. Double-tap index has an empty Apple Shortcut action. Enter the exact Shortcut name and allow notifications for tap-to-run delivery while locked. This build does not send a remote-start command directly.
 

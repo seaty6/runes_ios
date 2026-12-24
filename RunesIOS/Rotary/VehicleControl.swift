@@ -168,6 +168,7 @@ final class VehicleControl: ObservableObject {
         defer { busy = false }
         let command: TeslaBLE.Command
         if let pair = scale.temperatures(steps) {
+            CommandHistory.shared.add("Tesla", String(format: "BLE request · driver %.0f°F · passenger %.1f°C", pair.0 * 1.8 + 32, pair.1))
             command = .climate(.setTemperature(driver: Float(pair.0), passenger: Float(pair.1)))
         } else { command = .media(.setVolume(Float(scale.adjusted(steps)))) }
         CommandHistory.shared.add("Tesla", "Send · " + scale.target.rawValue + " · " + scale.label(steps))
