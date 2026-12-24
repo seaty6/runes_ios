@@ -10,10 +10,10 @@ import Foundation
 
 /// One step a person can make. Raw values match the Mac app's gesture ids.
 enum GestureKind: String, Codable, CaseIterable, Sendable, Hashable {
-    case tapIndex = "tap-index", tapMiddle = "tap-middle"
-    case doubleTapIndex = "double-tap-index", doubleTapMiddle = "double-tap-middle"
-    case holdIndex = "hold-index", holdMiddle = "hold-middle"
-    case releaseIndex = "release-index", releaseMiddle = "release-middle"
+    case tapIndex = "tap-index", tapMiddle = "tap-middle", tapThumb = "tap-thumb"
+    case doubleTapIndex = "double-tap-index", doubleTapMiddle = "double-tap-middle", doubleTapThumb = "double-tap-thumb"
+    case holdIndex = "hold-index", holdMiddle = "hold-middle", holdThumb = "hold-thumb"
+    case releaseIndex = "release-index", releaseMiddle = "release-middle", releaseThumb = "release-thumb"
     case swipeUp = "swipe-up", swipeDown = "swipe-down", swipeLeft = "swipe-left", swipeRight = "swipe-right"
     /// Combo-only motion steps, read from the band's orientation and gyroscope streams.
     case rotation, movement
@@ -21,18 +21,22 @@ enum GestureKind: String, Codable, CaseIterable, Sendable, Hashable {
     case air
 
     /// Gestures that can be mapped on their own. A release only exists inside a combo.
-    static let motions: [GestureKind] = [.tapIndex, .tapMiddle, .doubleTapIndex, .doubleTapMiddle, .holdIndex, .holdMiddle,
+    static let motions: [GestureKind] = [.tapIndex, .tapMiddle, .doubleTapIndex, .doubleTapMiddle, .holdIndex, .holdMiddle, .tapThumb, .doubleTapThumb, .holdThumb,
                                          .swipeUp, .swipeDown, .swipeLeft, .swipeRight]
 
     var name: String {
         switch self {
         case .tapIndex: "Tap index"
+        case .tapThumb: "Tap thumb"
         case .tapMiddle: "Tap middle"
         case .doubleTapIndex: "Double tap index"
+        case .doubleTapThumb: "Double tap thumb"
         case .doubleTapMiddle: "Double tap middle"
         case .holdIndex: "Tap and hold index"
+        case .holdThumb: "Tap and hold thumb"
         case .holdMiddle: "Tap and hold middle"
         case .releaseIndex: "Release index"
+        case .releaseThumb: "Release thumb"
         case .releaseMiddle: "Release middle"
         case .swipeUp: "Swipe up"
         case .swipeDown: "Swipe down"
@@ -46,10 +50,10 @@ enum GestureKind: String, Codable, CaseIterable, Sendable, Hashable {
     /// Short form for step chips.
     var shortName: String {
         switch self {
-        case .tapIndex, .tapMiddle: "Tap"
-        case .doubleTapIndex, .doubleTapMiddle: "Double"
-        case .holdIndex, .holdMiddle: "Hold"
-        case .releaseIndex, .releaseMiddle: "Release"
+        case .tapIndex, .tapMiddle, .tapThumb: "Tap"
+        case .doubleTapIndex, .doubleTapMiddle, .doubleTapThumb: "Double"
+        case .holdIndex, .holdMiddle, .holdThumb: "Hold"
+        case .releaseIndex, .releaseMiddle, .releaseThumb: "Release"
         case .swipeUp: "Up"
         case .swipeDown: "Down"
         case .swipeLeft: "Left"
@@ -62,26 +66,27 @@ enum GestureKind: String, Codable, CaseIterable, Sendable, Hashable {
     var finger: String? {
         switch self {
         case .tapIndex, .doubleTapIndex, .holdIndex, .releaseIndex: "index"
+        case .tapThumb, .doubleTapThumb, .holdThumb, .releaseThumb: "thumb"
         case .tapMiddle, .doubleTapMiddle, .holdMiddle, .releaseMiddle: "middle"
         default: nil
         }
     }
-    var isHold: Bool { self == .holdIndex || self == .holdMiddle }
-    var isRelease: Bool { self == .releaseIndex || self == .releaseMiddle }
+    var isHold: Bool { self == .holdIndex || self == .holdMiddle || self == .holdThumb }
+    var isRelease: Bool { self == .releaseIndex || self == .releaseMiddle || self == .releaseThumb }
     var isMotion: Bool { self == .rotation || self == .movement }
     var isAir: Bool { self == .air }
-    var isTap: Bool { self == .tapIndex || self == .tapMiddle }
-    var doubleTap: GestureKind? { self == .tapIndex ? .doubleTapIndex : self == .tapMiddle ? .doubleTapMiddle : nil }
-    var release: GestureKind? { self == .holdIndex ? .releaseIndex : self == .holdMiddle ? .releaseMiddle : nil }
+    var isTap: Bool { self == .tapIndex || self == .tapMiddle || self == .tapThumb }
+    var doubleTap: GestureKind? { self == .tapThumb ? .doubleTapThumb : self == .tapIndex ? .doubleTapIndex : self == .tapMiddle ? .doubleTapMiddle : nil }
+    var release: GestureKind? { self == .holdThumb ? .releaseThumb : self == .holdIndex ? .releaseIndex : self == .holdMiddle ? .releaseMiddle : nil }
 
-    /// The band's physical gesture, as `GestureInterpreter` reports it. Finger 2 is index, 3 is middle.
+    /// The band's physical gesture, as `GestureInterpreter` reports it. Finger 1 is thumb, 2 is index, 3 is middle.
     init?(_ gesture: BandGesture) {
-        let index = gesture.finger == 2, middle = gesture.finger == 3
+        let thumb = gesture.finger == 1, index = gesture.finger == 2, middle = gesture.finger == 3
         switch gesture.kind {
-        case .tap: guard index || middle else { return nil }; self = index ? .tapIndex : .tapMiddle
-        case .doubleTap: guard index || middle else { return nil }; self = index ? .doubleTapIndex : .doubleTapMiddle
-        case .holdBegan: guard index || middle else { return nil }; self = index ? .holdIndex : .holdMiddle
-        case .holdEnded: guard index || middle else { return nil }; self = index ? .releaseIndex : .releaseMiddle
+        case .tap: guard index || middle || thumb else { return nil }; self = thumb ? .tapThumb : index ? .tapIndex : .tapMiddle
+        case .doubleTap: guard index || middle || thumb else { return nil }; self = thumb ? .doubleTapThumb : index ? .doubleTapIndex : .doubleTapMiddle
+        case .holdBegan: guard index || middle || thumb else { return nil }; self = thumb ? .holdThumb : index ? .holdIndex : .holdMiddle
+        case .holdEnded: guard index || middle || thumb else { return nil }; self = thumb ? .releaseThumb : index ? .releaseIndex : .releaseMiddle
         case .swipe(.up): self = .swipeUp
         case .swipe(.down): self = .swipeDown
         case .swipe(.left): self = .swipeLeft
@@ -162,6 +167,8 @@ extension Set where Element == GestureKind {
     /// whoever takes one takes the other.
     var withPartners: Set<GestureKind> {
         var gestures = self
+        if contains(.doubleTapThumb) { gestures.insert(.tapThumb) }
+        if contains(.holdThumb) { gestures.insert(.releaseThumb) }
         if contains(.doubleTapIndex) { gestures.insert(.tapIndex) }
         if contains(.doubleTapMiddle) { gestures.insert(.tapMiddle) }
         if contains(.holdIndex) { gestures.insert(.releaseIndex) }
@@ -251,17 +258,93 @@ enum SpotifyCommand: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// One thing the phone does. A mapping runs one of these, or several in order.
 enum VehicleAction: String, Codable, CaseIterable, Sendable {
-    case seatOn = "Seat heater on"
-    case seatOff = "Seat heater off"
-    case climateOn = "Climate on"
-    case climateOff = "Climate off"
-    case wheelOn = "Steering wheel heat on"
-    case wheelOff = "Steering wheel heat off"
     case playPause = "Play or pause"
     case next = "Next track"
     case previous = "Previous track"
+    case volumeUp = "Volume up"
+    case volumeDown = "Volume down"
+    case favoriteNext = "Next favorite"
+    case favoritePrevious = "Previous favorite"
+    case seatOn = "Seat heater on"
+    case seatOff = "Seat heater off"
+    case seatUp = "Increase seat heat"
+    case seatDown = "Decrease seat heat"
+    case seatLow = "Seat heat low"
+    case seatMedium = "Seat heat medium"
+    case seatHigh = "Seat heat high"
+    case coolLow = "Seat cooling low"
+    case coolMedium = "Seat cooling medium"
+    case coolHigh = "Seat cooling high"
+    case coolOff = "Seat cooling off"
+    case autoSeatOn = "Automatic seat climate on"
+    case autoSeatOff = "Automatic seat climate off"
+    case wheelOn = "Steering wheel heat on"
+    case wheelOff = "Steering wheel heat off"
+    case climateOn = "Climate on"
+    case climateOff = "Climate off"
+    case maxOn = "Max defrost on"
+    case maxOff = "Max defrost off"
+    case keep = "Keep climate on"
+    case dog = "Dog Mode"
+    case camp = "Camp Mode"
+    case keeperOff = "Turn off Keep, Dog or Camp"
+    case bioOn = "Bioweapon Defense on"
+    case bioOff = "Bioweapon Defense off"
+    case overheat = "Cabin overheat protection"
+    case fanOnly = "Cabin overheat fan only"
+    case overheatOff = "Cabin overheat protection off"
+    case overheatLow = "Overheat threshold low"
+    case overheatMedium = "Overheat threshold medium"
+    case overheatHigh = "Overheat threshold high"
+    case vent = "Vent windows"
+    case windows = "Close windows"
+    case frunk = "Open frunk"
+    case trunk = "Open trunk"
+    case closeTrunk = "Close trunk"
+    case garage = "Trigger HomeLink"
+    case openPort = "Open charge port"
+    case closePort = "Close charge port"
+    case chargeStart = "Start charging"
+    case chargeStop = "Stop charging"
+    case limit = "Set charge limit"
+    case amps = "Set charging current"
+    case startSchedule = "Schedule daily charging"
+    case stopSchedule = "Disable scheduled charging"
+    case departure = "Schedule preconditioning"
+    case clearDeparture = "Clear scheduled departure"
+    case lock = "Lock doors"
+    case unlock = "Unlock doors"
+    case sentryOn = "Sentry Mode on"
+    case sentryOff = "Sentry Mode off"
+    case valetOn = "Valet Mode on"
+    case valetOff = "Valet Mode off"
+    case wake = "Wake vehicle"
+    case drive = "Authorize remote drive"
+    case flash = "Flash lights"
+    case honk = "Honk horn"
+
+    static let sections: [(title: String, actions: [Self])] = [
+        ("Media", [.playPause, .next, .previous, .volumeUp, .volumeDown, .favoriteNext, .favoritePrevious]),
+        ("Seats & wheel", [.seatOn, .seatOff, .seatUp, .seatDown, .seatLow, .seatMedium, .seatHigh, .coolLow, .coolMedium, .coolHigh, .coolOff, .autoSeatOn, .autoSeatOff, .wheelOn, .wheelOff]),
+        ("Climate", [.climateOn, .climateOff, .maxOn, .maxOff, .keep, .dog, .camp, .keeperOff]),
+        ("Air quality", [.bioOn, .bioOff, .overheat, .fanOnly, .overheatOff, .overheatLow, .overheatMedium, .overheatHigh]),
+        ("Windows, storage & garage", [.vent, .windows, .frunk, .trunk, .closeTrunk, .garage]),
+        ("Charging", [.openPort, .closePort, .chargeStart, .chargeStop, .limit, .amps]),
+        ("Schedules", [.startSchedule, .stopSchedule, .departure, .clearDeparture]),
+        ("Security", [.lock, .unlock, .sentryOn, .sentryOff, .valetOn, .valetOff]),
+        ("Vehicle", [.wake, .drive, .flash, .honk]),
+    ]
+
+    var needsPIN: Bool { self == .valetOn || self == .valetOff }
+    var needsConfirmation: Bool {
+        switch self {
+        case .vent, .windows, .frunk, .trunk, .closeTrunk, .garage, .unlock, .drive,
+             .valetOn, .valetOff, .sentryOff, .dog, .keeperOff, .honk, .amps, .limit,
+             .startSchedule, .stopSchedule, .departure, .clearDeparture: true
+        default: false
+        }
+    }
 }
 
 enum ScaleTarget: String, Codable, CaseIterable, Sendable {
@@ -458,13 +541,15 @@ struct MappingProfile: Codable, Identifiable, Hashable, Sendable {
     var icon: String
     var mappings: [Mapping]
     var indexDial: DialBinding?
+    var thumbDial: DialBinding?
     var middleDial: DialBinding?
 
     func dial(_ finger: UInt64) -> DialBinding {
-        (finger == 2 ? indexDial : middleDial) ?? DialBinding()
+        (finger == 1 ? thumbDial : finger == 2 ? indexDial : middleDial) ?? DialBinding()
     }
 
     func dialOwns(_ mapping: Mapping) -> Bool {
+        (dial(1).target != .disabled && mapping.uses([.holdThumb, .releaseThumb])) ||
         (dial(2).target != .disabled && mapping.uses([.holdIndex, .releaseIndex])) ||
         (dial(3).target != .disabled && mapping.uses([.holdMiddle, .releaseMiddle]))
     }

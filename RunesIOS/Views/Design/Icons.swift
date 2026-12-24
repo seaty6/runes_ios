@@ -197,6 +197,14 @@ struct GestureIcon: View {
     var size: CGFloat = 20
     var body: some View {
         switch gesture {
+        case .tapThumb, .doubleTapThumb, .holdThumb, .releaseThumb:
+            Image(systemName: "hand.thumbsup").font(.system(size: size * 0.82))
+                .overlay(alignment: .bottomTrailing) {
+                    if gesture != .tapThumb {
+                        Image(systemName: gesture == .doubleTapThumb ? "2.circle.fill" : gesture == .holdThumb ? "pause.circle.fill" : "arrow.up.circle.fill")
+                            .font(.system(size: size * 0.55)).offset(x: 5, y: 3)
+                    }
+                }
         case .tapIndex: FingerIcon(finger: .index, size: size)
         case .tapMiddle: FingerIcon(finger: .middle, size: size)
         case .releaseIndex: FingerIcon(finger: .index, release: true, size: size)
@@ -244,11 +252,12 @@ enum GestureRune {
             if y + 3 < 20 { line(x, y + 3, 20) }
         }
         if middle { line(8.5, 9, 20) }
+        if gesture.finger == "thumb" { line(18, 10, 20) }
         switch gesture {
-        case .tapIndex, .tapMiddle: line(x, 4, 20); bead(12)
-        case .doubleTapIndex, .doubleTapMiddle: line(x, 4, 20); bead(8.5); bead(15.5)
-        case .holdIndex, .holdMiddle: ringed(at: 7)
-        case .releaseIndex, .releaseMiddle: ringed(at: 7 + 10 * min(1, max(0, fall)))
+        case .tapIndex, .tapMiddle, .tapThumb: line(x, 4, 20); bead(12)
+        case .doubleTapIndex, .doubleTapMiddle, .doubleTapThumb: line(x, 4, 20); bead(8.5); bead(15.5)
+        case .holdIndex, .holdMiddle, .holdThumb: ringed(at: 7)
+        case .releaseIndex, .releaseMiddle, .releaseThumb: ringed(at: 7 + 10 * min(1, max(0, fall)))
         case .swipeUp: return SVGPath.cached("M12 20V4M6 8A6.5 6.5 0 0 1 18 8")
         case .swipeDown: return SVGPath.cached("M12 4V20M6 16A6.5 6.5 0 0 0 18 16")
         case .swipeLeft: return SVGPath.cached("M20 12H4M8 6A6.5 6.5 0 0 0 8 18")

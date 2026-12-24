@@ -30,9 +30,9 @@ struct TriggerRules {
     var offered: Set<GestureKind> {
         var all = Set(singles)
         if let next {
-            // Nothing held, then both fingers held: between them every step is allowed once.
+            // Nothing held, then all fingers held: between them every step is allowed once.
             all.formUnion(next([]))
-            all.formUnion(next([ComboStep(.holdIndex), ComboStep(.holdMiddle)]))
+            all.formUnion(next([ComboStep(.holdIndex), ComboStep(.holdMiddle), ComboStep(.holdThumb)]))
         }
         return all
     }

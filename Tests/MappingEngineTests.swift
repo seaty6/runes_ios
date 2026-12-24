@@ -35,6 +35,14 @@ struct MappingEngineTests {
     }
 
     static func main() {
+        let commands = VehicleAction.sections.flatMap { $0.actions }
+        precondition(commands.count == VehicleAction.allCases.count && Set(commands) == Set(VehicleAction.allCases))
+        precondition(VehicleAction.unlock.needsConfirmation && VehicleAction.drive.needsConfirmation)
+        for command in commands {
+            let data = try! JSONEncoder().encode(MappingAction.tesla(command))
+            let copy = try! JSONDecoder().decode(MappingAction.self, from: data)
+            precondition(copy == .tesla(command))
+        }
         var car = MappingProfile.car()
         precondition(car.dial(2).target == .driver && car.dial(3).target == .passenger)
         precondition(car.dialOwns(single(.holdIndex)) && car.dialOwns(single(.holdMiddle)))
@@ -91,7 +99,15 @@ struct MappingEngineTests {
         let at = Date()
         precondition(GestureKind(BandGesture(id: 1, kind: .holdEnded, finger: 3, at: at)) == .releaseMiddle)
         precondition(GestureKind(BandGesture(id: 1, kind: .swipe(.left), finger: 0, at: at)) == .swipeLeft)
-        precondition(GestureKind(BandGesture(id: 1, kind: .tap, finger: 1, at: at)) == nil, "Thumb taps aren't mapped")
+        precondition(GestureKind(BandGesture(id: 1, kind: .tap, finger: 1, at: at)) == .tapThumb)
+        precondition(GestureKind(BandGesture(id: 2, kind: .doubleTap, finger: 1, at: at)) == .doubleTapThumb)
+        precondition(GestureKind(BandGesture(id: 3, kind: .holdBegan, finger: 1, at: at)) == .holdThumb)
+        precondition(GestureKind(BandGesture(id: 4, kind: .holdEnded, finger: 1, at: at)) == .releaseThumb)
+        precondition(run([single(.tapThumb), single(.doubleTapThumb)], [(.tapThumb, 0), (.doubleTapThumb, 0.15)]) == ["double-tap-thumb"])
+        precondition(ComboRules.valid([.holdThumb, .swipeRight, .releaseThumb].steps))
+        precondition(restored.dial(1).target == .disabled)
+        car.thumbDial = DialBinding(target: .carVolume)
+        precondition(car.dialOwns(single(.holdThumb)) && !car.dialOwns(single(.tapThumb)))
 
         // 3. Single gestures run at once when nothing else could claim them.
         var engine = MappingEngine(mappings: [single(.swipeUp)])

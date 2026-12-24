@@ -48,6 +48,8 @@ struct MappingsScreen: View {
                         .buttonStyle(.plain)
                     }
                     MappingGroup("Gestures") {
+                        ScaleRow(store: store, finger: 1)
+                        RowDivider()
                         ScaleRow(store: store, finger: 2)
                         RowDivider()
                         ScaleRow(store: store, finger: 3)
@@ -514,9 +516,7 @@ struct MappingEditor: View {
             }
             Menu {
                 Section("Tesla") {
-                    ForEach(VehicleAction.allCases, id: \.self) { command in
-                        Button(command.rawValue) { edit { $0.actions.append(.tesla(command)) } }
-                    }
+                    TeslaCommandMenu { command in edit { $0.actions.append(.tesla(command)) } }
                 }
                 ForEach(["Apps", "Send", "Feedback & timing", "Profiles"], id: \.self) { group in
                     Section(group) {
@@ -547,6 +547,22 @@ struct MappingEditor: View {
         edit { $0.actions.append(action) }
         // Fill in anything that needs text right away.
         if action.problem != nil { editingAction = index }
+    }
+}
+
+private struct TeslaCommandMenu: View {
+    var choose: (VehicleAction) -> Void
+    var body: some View {
+        ForEach(VehicleAction.sections, id: \.title) { section in
+            Menu(section.title) {
+                ForEach(section.actions, id: \.self) { command in
+                    Button { choose(command) } label: {
+                        if command.needsConfirmation { Label(command.rawValue, systemImage: "hand.tap") }
+                        else { Text(command.rawValue) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -606,9 +622,14 @@ private struct ActionEditor: View {
     @ViewBuilder private var fields: some View {
         switch action {
         case .tesla(let command):
-            field("Tesla", "Choose a seat and pair your car in Settings → Tesla.") {
-                ChoiceList(options: VehicleAction.allCases, selected: command, label: { Text($0.rawValue).font(.bodyText) }, choose: { action = .tesla($0) })
+            field("Tesla", command.needsConfirmation ? "Confirm on your iPhone with Runes open. Requests expire after 15 seconds." : "Requires a connected car. Features depend on vehicle equipment.") {
+                Menu {
+                    TeslaCommandMenu { action = .tesla($0) }
+                } label: {
+                    HStack { Text(command.rawValue); Spacer(); Image(systemName: "chevron.up.chevron.down") }
+                }
             }
+            NavigationLink("Tesla settings for all profiles") { TeslaSettings() }
         case .runShortcut(let name):
             field("Shortcut name", "Exactly as it appears in Shortcuts") {
                 TextField("My shortcut", text: Binding(get: { name }, set: { action = .runShortcut($0) }))

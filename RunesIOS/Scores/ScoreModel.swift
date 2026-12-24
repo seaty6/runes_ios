@@ -451,6 +451,8 @@ struct ScoreControls: Codable, Hashable, Sendable {
     /// a finger's single tap and release are taken with them; otherwise each would also run.
     var reserved: Set<GestureKind> {
         var gestures = Set(live.flatMap { $0.trigger.steps.map(\.gesture) })
+        if gestures.contains(.doubleTapThumb) { gestures.insert(.tapThumb) }
+        if gestures.contains(.holdThumb) { gestures.insert(.releaseThumb) }
         if gestures.contains(.doubleTapIndex) { gestures.insert(.tapIndex) }
         if gestures.contains(.doubleTapMiddle) { gestures.insert(.tapMiddle) }
         if gestures.contains(.holdIndex) { gestures.insert(.releaseIndex) }

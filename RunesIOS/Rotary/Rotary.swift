@@ -165,7 +165,7 @@ final class Rotary: ObservableObject {
     }
 
     func consume(_ event: BandGesture, left: Bool) -> Bool {
-        if event.kind == .holdBegan, event.finger == 2 || event.finger == 3 {
+        if event.kind == .holdBegan, (1...3).contains(event.finger) {
             if hold?.finger == event.finger { return true }
             let selected = MappingStore.shared.active.dial(event.finger).target
             guard selected != .disabled else { return false }
@@ -221,7 +221,7 @@ struct ScaleRow: View {
     let finger: UInt64
     @State private var editing = false
     var body: some View {
-        let title = finger == 2 ? "Index hold + rotate" : "Middle hold + rotate"
+        let title = finger == 1 ? "Thumb hold + rotate" : finger == 2 ? "Index hold + rotate" : "Middle hold + rotate"
         Button { editing = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: "dial.medium").frame(width: 32)
@@ -254,7 +254,8 @@ struct ScaleRow: View {
         Button {
             store.update { lib in
                 guard let i = lib.profiles.firstIndex(where: { $0.id == lib.activeID }) else { return }
-                if finger == 2 { lib.profiles[i].indexDial = DialBinding(target: choice) }
+                if finger == 1 { lib.profiles[i].thumbDial = DialBinding(target: choice) }
+                else if finger == 2 { lib.profiles[i].indexDial = DialBinding(target: choice) }
                 else { lib.profiles[i].middleDial = DialBinding(target: choice) }
             }
             editing = false

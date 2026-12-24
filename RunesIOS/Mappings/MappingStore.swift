@@ -141,7 +141,7 @@ final class MappingStore: ObservableObject {
     func update(_ change: (inout MappingLibrary) -> Void) {
         var next = library
         change(&next)
-        if next.activeID != library.activeID || next.active.indexDial != library.active.indexDial || next.active.middleDial != library.active.middleDial {
+        if next.activeID != library.activeID || next.active.thumbDial != library.active.thumbDial || next.active.indexDial != library.active.indexDial || next.active.middleDial != library.active.middleDial {
             Rotary.shared.cancel()
         }
         let changed = next.activeID != library.activeID
@@ -304,9 +304,7 @@ final class MappingStore: ObservableObject {
                 let title: String
                 switch action {
                 case .copyText, .notify, .apiCall, .openURL: title = label
-                case .tesla(let command) where command == .seatOn || command == .seatOff:
-                    let car = VehicleControl.shared
-                    title = car.seat.rawValue + " · " + command.rawValue + (command == .seatOn ? " · \(car.heat)" : "")
+                case .tesla(let command): title = VehicleControl.shared.title(command)
                 default: title = action.label(profiles: library.profiles)
                 }
                 if action.kind.needsForeground && action.kind != .runShortcut && !foreground {

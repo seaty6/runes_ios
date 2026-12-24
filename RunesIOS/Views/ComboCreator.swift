@@ -40,6 +40,7 @@ struct ComboCreator: View {
     private static let space = "combo-creator"
     /// A finger's four keys to a row, then the swipes, then the wrist and the air.
     private static let rows: [[GestureKind]] = [
+        [.tapThumb, .doubleTapThumb, .holdThumb, .releaseThumb],
         [.tapIndex, .doubleTapIndex, .holdIndex, .releaseIndex],
         [.tapMiddle, .doubleTapMiddle, .holdMiddle, .releaseMiddle],
         [.swipeUp, .swipeDown, .swipeLeft, .swipeRight],

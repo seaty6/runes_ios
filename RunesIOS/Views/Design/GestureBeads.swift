@@ -366,7 +366,7 @@ private struct BeadsCanvas: View {
                 // A release is the hold's ring let go: on the hold's own bead, it falls from the head of the stave.
                 var gesture = mark.step.gesture, fall = 1.0
                 if let released = mark.released {
-                    gesture = gesture.finger == "middle" ? .releaseMiddle : .releaseIndex
+                    gesture = gesture.release ?? gesture
                     if !reduceMotion { fall = Ease.in(now.timeIntervalSince(released) / 0.26) }
                 }
                 let k = r * 2 * pop / 24

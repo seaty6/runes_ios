@@ -75,7 +75,7 @@ struct MappingEngine: Sendable {
         }
         comboGestures = Set(combos.values.flatMap { $0.steps.map(\.gesture) })
         let used = Set(singles.keys).union(comboGestures)
-        awaitsDoubleTap = Set([GestureKind.tapIndex, .tapMiddle].filter { $0.doubleTap.map(used.contains) ?? false })
+        awaitsDoubleTap = Set([GestureKind.tapIndex, .tapMiddle, .tapThumb].filter { $0.doubleTap.map(used.contains) ?? false })
         reset()
     }
 
@@ -115,6 +115,7 @@ struct MappingEngine: Sendable {
     mutating func receive(_ input: ComboStep, at now: TimeInterval) -> [Event] {
         let gesture = input.gesture
         // A second tap on the same finger turns the waiting tap into this double tap.
+        if gesture == .doubleTapThumb { pendingTaps[.tapThumb] = nil }
         if gesture == .doubleTapIndex { pendingTaps[.tapIndex] = nil }
         if gesture == .doubleTapMiddle { pendingTaps[.tapMiddle] = nil }
         // Anything else proves the waiting taps were single taps, and they happened first.

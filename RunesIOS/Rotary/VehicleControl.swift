@@ -15,6 +15,20 @@ enum CabinSeat: String, CaseIterable {
     }
 }
 
+struct TeslaOptions: Codable {
+    var limit = 80
+    var amps = 16
+    var chargeTime = 22 * 60
+    var departure = 8 * 60
+    var weekdays = true
+    var latitude = ""
+    var longitude = ""
+
+    static func clock(_ minutes: Int) -> String {
+        String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
+}
+
 @MainActor
 final class VehicleControl: ObservableObject {
     static let shared = VehicleControl()
@@ -30,6 +44,10 @@ final class VehicleControl: ObservableObject {
     @Published private(set) var awaitingCard = false
     @Published private(set) var timing = ""
     @Published private(set) var vin = UserDefaults.standard.string(forKey: "tesla.vin") ?? ""
+    @Published var options = UserDefaults.standard.data(forKey: "tesla.options.v1")
+        .flatMap { try? JSONDecoder().decode(TeslaOptions.self, from: $0) } ?? TeslaOptions() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey: "tesla.options.v1") }
+    }
     @Published var zones = DriverZones(rawValue: UserDefaults.standard.string(forKey: "tesla.zones") ?? "") ?? .defaultMode {
         didSet { UserDefaults.standard.set(zones.rawValue, forKey: "tesla.zones") }
     }
@@ -102,7 +120,7 @@ final class VehicleControl: ObservableObject {
     }
 
     func profileChanged(_ profile: MappingProfile) {
-        let usesCar = profile.indexDial?.target.vehicle == true || profile.middleDial?.target.vehicle == true ||
+        let usesCar = profile.thumbDial?.target.vehicle == true || profile.indexDial?.target.vehicle == true || profile.middleDial?.target.vehicle == true ||
             profile.mappings.contains { $0.actions.contains { if case .tesla = $0 { return true }; return false } }
         if !usesCar { if connected { disconnect() }; return }
         guard !vin.isEmpty, !connected, !working, !awaitingCard, UIApplication.shared.isProtectedDataAvailable else { return }
@@ -121,27 +139,171 @@ final class VehicleControl: ObservableObject {
         }
     }
 
+    func title(_ action: VehicleAction) -> String {
+        switch action {
+        case .limit: return "Charge limit · \(options.limit)%"
+        case .amps: return "Charge current · \(options.amps) A"
+        case .startSchedule: return "Daily charging · " + TeslaOptions.clock(options.chargeTime)
+        case .departure: return "Precondition · " + TeslaOptions.clock(options.departure) + (options.weekdays ? " weekdays" : " daily")
+        case .seatOn: return seat.rawValue + " · Seat heat \(heat)"
+        case .seatOff, .seatUp, .seatDown, .seatLow, .seatMedium, .seatHigh,
+             .coolOff, .coolLow, .coolMedium, .coolHigh, .autoSeatOn, .autoSeatOff:
+            return seat.rawValue + " · " + action.rawValue
+        default: return action.rawValue
+        }
+    }
+
+    // Do not queue access commands for a later unlock. PINs live only in this request.
+    private func confirm(_ title: String, needsPIN: Bool) async -> String? {
+        let app = UIApplication.shared
+        guard app.applicationState == .active,
+              let scene = app.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }),
+              var presenter = scene.keyWindow?.rootViewController else { return nil }
+        while let top = presenter.presentedViewController { presenter = top }
+        guard !(presenter is UIAlertController), !presenter.isBeingDismissed else { return nil }
+        let alert = UIAlertController(title: title, message: "Send to Tesla ending in \(vin.suffix(6))? Check the vehicle and surroundings first.", preferredStyle: .alert)
+        if needsPIN {
+            alert.addTextField { field in
+                field.isSecureTextEntry = true
+                field.keyboardType = .numberPad
+                field.placeholder = "4-digit valet PIN"
+            }
+        }
+        var result: String?
+        var done = false
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done = true })
+        alert.addAction(UIAlertAction(title: "Send", style: .default) { [weak alert] _ in
+            result = alert?.textFields?.first?.text ?? ""
+            done = true
+        })
+        presenter.present(alert, animated: true)
+        defer { if !done { alert.dismiss(animated: false) } }
+        for _ in 0..<150 {
+            guard app.applicationState == .active, connected, !Task.isCancelled else { return nil }
+            if done {
+                guard let result, !needsPIN || result.range(of: "^[0-9]{4}$", options: .regularExpression) != nil else { return nil }
+                return result
+            }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+        }
+        return nil
+    }
+
     func perform(_ action: VehicleAction) async -> Bool {
         guard connected, let client else { status = "Connect in Settings → Tesla first."; return false }
         guard !busy, !Rotary.shared.held else { status = "Finish the current adjustment first."; return false }
-        CommandHistory.shared.add("Tesla", action.rawValue + ((action == .seatOn || action == .seatOff) ? " · \(seat.rawValue) · \(action == .seatOff ? 0 : heat)" : ""))
+        busy = true
+        defer { busy = false }
+        let description = self.title(action)
+        let options = self.options
+        let seat = self.seat
+        let level = heat
+        var pin = ""
+        if action.needsConfirmation {
+            guard let answer = await confirm(description, needsPIN: action.needsPIN) else {
+                status = "Cancelled or unavailable · confirm with Runes open"
+                return false
+            }
+            pin = answer
+        }
+        guard connected, self.client === client, !Task.isCancelled else { return false }
         let command: TeslaBLE.Command
         switch action {
-        case .seatOn, .seatOff:
-            let level: TeslaBLE.Command.Climate.SeatHeaterLevel = action == .seatOff ? .off : heat == 3 ? .high : heat == 2 ? .medium : .low
-            command = .climate(.setSeatHeater(level: level, seat: seat.position))
-        case .climateOn: command = .climate(.on)
-        case .climateOff: command = .climate(.off)
-        case .wheelOn, .wheelOff: command = .climate(.setSteeringWheelHeater(action == .wheelOn))
+        case .seatOn, .seatOff, .seatLow, .seatMedium, .seatHigh, .seatUp, .seatDown:
+            let intensity: Int
+            if action == .seatUp || action == .seatDown {
+                do {
+                    let state = try await client.fetch(.categories([.climate]), timeout: .seconds(2))
+                    let current: Int? = switch seat {
+                    case .driver: state.climate?.seatHeaterFrontLeft?.rawValue
+                    case .passenger: state.climate?.seatHeaterFrontRight?.rawValue
+                    case .left: state.climate?.seatHeaterRearLeft?.rawValue
+                    case .center: state.climate?.seatHeaterRearCenter?.rawValue
+                    case .right: state.climate?.seatHeaterRearRight?.rawValue
+                    }
+                    guard let current else { status = "Missing seat heat level"; return false }
+                    intensity = min(3, max(0, current + (action == .seatUp ? 1 : -1)))
+                } catch { report(error); return false }
+            } else {
+                intensity = [.seatOff: 0, .seatLow: 1, .seatMedium: 2, .seatHigh: 3][action] ?? level
+            }
+            let heatLevel: TeslaBLE.Command.Climate.SeatHeaterLevel = [.off, .low, .medium, .high][intensity]
+            command = .climate(.setSeatHeater(level: heatLevel, seat: seat.position))
+        case .coolOff, .coolLow, .coolMedium, .coolHigh, .autoSeatOn, .autoSeatOff:
+            guard seat == .driver || seat == .passenger else {
+                status = "Select a front seat in Tesla settings"
+                return false
+            }
+            let front: TeslaBLE.Command.Climate.FrontSeatPosition = seat == .driver ? .frontLeft : .frontRight
+            if action == .autoSeatOn || action == .autoSeatOff {
+                command = .climate(.autoSeatAndClimate(enabled: action == .autoSeatOn, positions: [front]))
+            } else {
+                let cooling: TeslaBLE.Command.Climate.SeatCoolerLevel = action == .coolOff ? .off : action == .coolLow ? .low : action == .coolMedium ? .medium : .high
+                command = .climate(.setSeatCooler(level: cooling, seat: front))
+            }
+        case .garage:
+            guard let latitude = Float(options.latitude), let longitude = Float(options.longitude),
+                  (-90...90).contains(latitude), (-180...180).contains(longitude) else {
+                status = "Set HomeLink coordinates in Settings → Tesla"
+                return false
+            }
+            command = .actions(.triggerHomelink(latitude: latitude, longitude: longitude))
         case .playPause: command = .media(.togglePlayback)
         case .next: command = .media(.nextTrack)
         case .previous: command = .media(.previousTrack)
+        case .volumeUp: command = .media(.volumeUp)
+        case .volumeDown: command = .media(.volumeDown)
+        case .favoriteNext: command = .media(.nextFavorite)
+        case .favoritePrevious: command = .media(.previousFavorite)
+        case .wheelOn: command = .climate(.setSteeringWheelHeater(true))
+        case .wheelOff: command = .climate(.setSteeringWheelHeater(false))
+        case .climateOn: command = .climate(.on)
+        case .climateOff: command = .climate(.off)
+        case .maxOn: command = .climate(.setPreconditioningMax(enabled: true, manualOverride: true))
+        case .maxOff: command = .climate(.setPreconditioningMax(enabled: false, manualOverride: true))
+        case .keep: command = .climate(.setKeeperMode(.on))
+        case .dog: command = .climate(.setKeeperMode(.dog))
+        case .camp: command = .climate(.setKeeperMode(.camp))
+        case .keeperOff: command = .climate(.setKeeperMode(.off))
+        case .bioOn: command = .climate(.setBioweaponDefenseMode(enabled: true, manualOverride: true))
+        case .bioOff: command = .climate(.setBioweaponDefenseMode(enabled: false, manualOverride: true))
+        case .overheat: command = .climate(.setCabinOverheatProtection(enabled: true, fanOnly: false))
+        case .fanOnly: command = .climate(.setCabinOverheatProtection(enabled: true, fanOnly: true))
+        case .overheatOff: command = .climate(.setCabinOverheatProtection(enabled: false, fanOnly: false))
+        case .overheatLow: command = .climate(.setCabinOverheatProtectionTemperature(level: .low))
+        case .overheatMedium: command = .climate(.setCabinOverheatProtectionTemperature(level: .medium))
+        case .overheatHigh: command = .climate(.setCabinOverheatProtectionTemperature(level: .high))
+        case .vent: command = .actions(.ventWindows)
+        case .windows: command = .actions(.closeWindows)
+        case .frunk: command = .security(.openFrunk)
+        case .trunk: command = .security(.openTrunk)
+        case .closeTrunk: command = .security(.closeTrunk)
+        case .openPort: command = .charge(.openPort)
+        case .closePort: command = .charge(.closePort)
+        case .chargeStart: command = .charge(.start)
+        case .chargeStop: command = .charge(.stop)
+        case .limit: command = .charge(.setLimit(percent: Int32(options.limit)))
+        case .amps: command = .charge(.setAmps(Int32(options.amps)))
+        case .startSchedule: command = .charge(.scheduleCharging(enabled: true, timeAfterMidnightMinutes: Int32(options.chargeTime)))
+        case .stopSchedule: command = .charge(.scheduleCharging(enabled: false, timeAfterMidnightMinutes: 0))
+        case .departure: command = .charge(.scheduleDeparture(.init(departureTimeMinutes: Int32(options.departure), preconditioning: options.weekdays ? .weekdays : .allDays)))
+        case .clearDeparture: command = .charge(.clearScheduledDeparture)
+        case .lock: command = .security(.lock)
+        case .unlock: command = .security(.unlock)
+        case .sentryOn: command = .security(.setSentryMode(true))
+        case .sentryOff: command = .security(.setSentryMode(false))
+        case .valetOn: command = .security(.setValetMode(enabled: true, password: pin))
+        case .valetOff: command = .security(.setValetMode(enabled: false, password: pin))
+        case .wake: command = .security(.wakeVehicle)
+        case .drive: command = .security(.remoteDrive)
+        case .flash: command = .actions(.flashLights)
+        case .honk: command = .actions(.honk)
         }
-        busy = true
-        defer { busy = false }
+        guard connected, self.client === client, !Task.isCancelled else { return false }
+        CommandHistory.shared.add("Tesla", description)
         do {
             try await client.send(command, timeout: .seconds(3))
-            status = action.rawValue
+            status = description
             return true
         } catch { report(error); return false }
     }
@@ -195,6 +357,17 @@ struct TeslaSettings: View {
     @ObservedObject private var car = VehicleControl.shared
     @State private var vin = VehicleControl.shared.vin
     @State private var confirm = false
+
+    private func time(_ key: WritableKeyPath<TeslaOptions, Int>) -> Binding<Date> {
+        Binding(get: {
+            let minutes = car.options[keyPath: key]
+            return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+        }, set: { date in
+            let fields = Calendar.current.dateComponents([.hour, .minute], from: date)
+            car.options[keyPath: key] = (fields.hour ?? 0) * 60 + (fields.minute ?? 0)
+        })
+    }
+
     var body: some View {
         Form {
             Section {
@@ -226,7 +399,7 @@ struct TeslaSettings: View {
             } header: { Text("Climate") } footer: {
                 Text("By default, the driver dial adjusts both zones. Link if equal moves both only when they start at the same temperature. For independent control, enable Split in the car and choose Driver only. The passenger dial always leaves the driver setting alone.")
             }
-            Section("Seat heater") {
+            Section("Seat heat & cooling") {
                 Picker("Seat", selection: $car.seat) {
                     ForEach(CabinSeat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -236,8 +409,25 @@ struct TeslaSettings: View {
                     Text("High").tag(3)
                 }.pickerStyle(.segmented)
             }
+            Section("Charging") {
+                Stepper("Charge limit · \(car.options.limit)%", value: $car.options.limit, in: 50...100)
+                Stepper("Current · \(car.options.amps) A", value: $car.options.amps, in: 1...80)
+            }
             Section {
-                Text("Under Gestures, select Car to edit both pinch dials and the two double taps. Choose a Tesla action to use Bluetooth. Double-tap index needs your Shortcut name.")
+                DatePicker("Start charging", selection: time(\.chargeTime), displayedComponents: .hourAndMinute)
+                DatePicker("Departure", selection: time(\.departure), displayedComponents: .hourAndMinute)
+                Toggle("Weekday departures only", isOn: $car.options.weekdays)
+            } header: { Text("Schedules") } footer: {
+                Text("Use the car’s local time. These settings are shared by all profiles. A mapped action sends the schedule to your car.")
+            }
+            Section {
+                TextField("Latitude", text: $car.options.latitude).keyboardType(.numbersAndPunctuation)
+                TextField("Longitude", text: $car.options.longitude).keyboardType(.numbersAndPunctuation)
+            } header: { Text("HomeLink") } footer: {
+                Text("Enter your garage coordinates in decimal degrees. Requires HomeLink configured in the car.")
+            }
+            Section {
+                Text("Under Gestures, select Car to edit all three pinch dials and taps. Choose a Tesla action to use Bluetooth. Double-tap index needs your Shortcut name.")
                 Text("For independent temperatures enable split climate in the car. Dials pause if the car takes over 500 ms to respond.")
             }.font(.footnote)
         }
