@@ -30,7 +30,7 @@ final class VehicleControl: ObservableObject {
     @Published private(set) var awaitingCard = false
     @Published private(set) var timing = ""
     @Published private(set) var vin = UserDefaults.standard.string(forKey: "tesla.vin") ?? ""
-    @Published var zones = DriverZones(rawValue: UserDefaults.standard.string(forKey: "tesla.zones") ?? "") ?? .separate {
+    @Published var zones = DriverZones(rawValue: UserDefaults.standard.string(forKey: "tesla.zones") ?? "") ?? .defaultMode {
         didSet { UserDefaults.standard.set(zones.rawValue, forKey: "tesla.zones") }
     }
     @Published var seat = CabinSeat(rawValue: UserDefaults.standard.string(forKey: "tesla.seat") ?? "") ?? .driver {
@@ -224,7 +224,7 @@ struct TeslaSettings: View {
                     ForEach(DriverZones.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             } header: { Text("Climate") } footer: {
-                Text("Use Both zones for a single climate readout. Link if equal moves both only when they start at the same temperature. For independent control, enable Split in the car and choose Driver only. The passenger dial always leaves the driver setting alone.")
+                Text("By default, the driver dial adjusts both zones. Link if equal moves both only when they start at the same temperature. For independent control, enable Split in the car and choose Driver only. The passenger dial always leaves the driver setting alone.")
             }
             Section("Seat heater") {
                 Picker("Seat", selection: $car.seat) {

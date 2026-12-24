@@ -48,11 +48,12 @@ struct MappingEngineTests {
         precondition(restored.dial(3).target == .passenger && restored.dial(2).target == .disabled)
         let left = CarScale(target: .driver, driver: 20, passenger: 22, volume: nil, maximum: nil)!
         let right = CarScale(target: .passenger, driver: 20, passenger: 22, volume: nil, maximum: nil)!
-        precondition(left.temperatures(3)! == (21.5, 22))
+        precondition(left.temperatures(3)! == (21.5, 21.5))
         let warm = CarScale(target: .driver, driver: 26.5, passenger: 22, volume: nil, maximum: nil)!
         precondition([0, 1, 2, 0].map { warm.label($0) } == ["80°F", "81°F", "82°F", "80°F"])
         precondition(warm.dialLimits == 29...52 && right.dialLimits == 36...62)
-        precondition(warm.temperatures(0)! == (26.5, 22))
+        precondition(warm.temperatures(1)! == (27, 27))
+        precondition(warm.temperatures(0)! == (26.5, 26.5))
         precondition(right.temperatures(-3)! == (20, 20.5))
         precondition(left.adjusted(50) == 27.5 && right.adjusted(-50) == 15)
         precondition(CarScale(target: .driver, driver: 20, passenger: nil, volume: nil, maximum: nil) == nil)

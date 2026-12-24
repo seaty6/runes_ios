@@ -529,6 +529,8 @@ enum DriverZones: String, CaseIterable {
     case matching = "Link if equal"
     case separate = "Driver only"
     case linked = "Both zones"
+
+    static let defaultMode: DriverZones = .linked
 }
 
 /// Decide once per pinch so the two setpoints cannot drift between writes.
@@ -540,7 +542,7 @@ struct CarScale {
     private let base: Double
     private let maximum: Double
 
-    init?(target: ScaleTarget, driver: Double?, passenger: Double?, volume: Double?, maximum: Double?, zones: DriverZones = .separate) {
+    init?(target: ScaleTarget, driver: Double?, passenger: Double?, volume: Double?, maximum: Double?, zones: DriverZones = .defaultMode) {
         self.target = target
         if target.climate {
             guard let d = driver, let p = passenger, (15...30).contains(d), (15...30).contains(p) else { return nil }
