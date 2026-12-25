@@ -77,11 +77,12 @@ struct ScopeWindow {
 struct ShortcutRequest: Codable {
     let name: String
     let value: Int?
+    var input: String? = nil
     var url: URL? {
         var components = URLComponents(string: "shortcuts://run-shortcut")!
         var items = [URLQueryItem(name: "name", value: name)]
-        if let value {
-            items += [URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: String(value))]
+        if let text = input ?? value.map(String.init) {
+            items += [URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: text)]
         }
         components.queryItems = items
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -115,4 +116,46 @@ struct TemperatureTrend {
         accepted = step
         return accepted
     }
+}
+
+/// A request can be claimed once, by either the automation or a notification tap.
+struct BridgeQueue: Codable {
+    struct Item: Codable, Identifiable {
+        let id: String
+        let request: ShortcutRequest
+        let due: Date
+        let test: Bool
+        var claimed: Date?
+        var notificationID: String { "runes.bridge." + id }
+    }
+
+    private(set) var items: [Item] = []
+
+    mutating func prune(at now: Date) -> [Item] {
+        let expired = items.filter { now.timeIntervalSince($0.claimed ?? $0.due) >= ($0.claimed == nil ? 45 : 300) }
+        items.removeAll { item in expired.contains { $0.id == item.id } }
+        return expired
+    }
+
+    mutating func enqueue(_ request: ShortcutRequest, due: Date, test: Bool) -> Item? {
+        guard items.count < 32 else { return nil }
+        let item = Item(id: UUID().uuidString, request: request, due: due, test: test)
+        items.append(item)
+        return item
+    }
+
+    mutating func claim(at now: Date, id: String? = nil) -> Item? {
+        guard let index = items.firstIndex(where: {
+            ($0.id == id || id == nil) && $0.claimed == nil && now >= $0.due && now.timeIntervalSince($0.due) < 45
+        }) else { return nil }
+        items[index].claimed = now
+        return items[index]
+    }
+
+    mutating func acknowledge(_ id: String) -> Item? {
+        guard let i = items.firstIndex(where: { $0.id == id && $0.claimed != nil }) else { return nil }
+        return items.remove(at: i)
+    }
+
+    mutating func discard(_ id: String) { items.removeAll { $0.id == id } }
 }

@@ -29,7 +29,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                              didReceive response: UNNotificationResponse) async {
         let request = response.notification.request
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        if let id = request.content.userInfo["bridge"] as? String, request.identifier == "runes.bridge." + id {
+            await ShortcutBridge.shared.tapped(id)
+            return
+        }
+        guard
               request.identifier == "runes.pending.shortcut",
               let data = request.content.userInfo["shortcut"] as? Data else { return }
         Task { @MainActor in await ShortcutDelivery.tapped(data) }
@@ -211,5 +216,61 @@ struct RunesTeslaConnected: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
         .result(value: await VehicleControl.shared.isConnected())
+    }
+}
+
+struct PendingRunesRequest: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Runes Request"
+    static var defaultQuery = PendingRunesQuery()
+    let id: String
+    @Property(title: "Shortcut Name") var shortcutName: String
+    @Property(title: "Text Input") var textInput: String
+    @Property(title: "Request ID") var requestID: String
+    @Property(title: "Is Test") var isTest: Bool
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(shortcutName)") }
+
+    init(_ item: BridgeQueue.Item) {
+        id = item.id
+        requestID = item.id
+        shortcutName = item.test ? "Runes Bridge Test" : item.request.name
+        textInput = item.request.input ?? ""
+        isTest = item.test
+    }
+}
+
+struct PendingRunesQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [PendingRunesRequest] {
+        await MainActor.run {
+            identifiers.compactMap { ShortcutBridge.shared.claimedRequest($0).map(PendingRunesRequest.init) }
+        }
+    }
+}
+
+enum RunesBridgeError: LocalizedError {
+    case unavailable
+    var errorDescription: String? { "No pending Runes request. It may have expired or already been handled." }
+}
+
+struct GetPendingRunesShortcut: AppIntent {
+    static var title: LocalizedStringResource = "Get Pending Shortcut"
+    static var description = IntentDescription("Claim the next Runes request once. Use its Shortcut Name and Text Input with Run Shortcut.")
+    static var supportedModes: IntentModes { .background }
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<PendingRunesRequest> {
+        guard let item = ShortcutBridge.shared.claim() else { throw RunesBridgeError.unavailable }
+        return .result(value: PendingRunesRequest(item))
+    }
+}
+
+struct AcknowledgeRunesShortcut: AppIntent {
+    static var title: LocalizedStringResource = "Acknowledge Shortcut"
+    static var description = IntentDescription("Mark a claimed Runes request as acknowledged after your automation finishes.")
+    static var supportedModes: IntentModes { .background }
+    @Parameter(title: "Request ID") var requestID: String
+    static var parameterSummary: some ParameterSummary { Summary("Acknowledge Runes request \(\.$requestID)") }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        guard ShortcutBridge.shared.acknowledge(requestID) else { throw RunesBridgeError.unavailable }
+        return .result()
     }
 }

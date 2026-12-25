@@ -49,6 +49,29 @@ import Foundation
         var scope = ScopeWindow()
         for _ in 0..<70 { scope.append((0..<128).map(UInt16.init)) }
         precondition(scope.channels[7].count == 1024 && scope.channels[7].last == 127 && scope.channels[0][1] == 8)
+        let start = Date(timeIntervalSince1970: 100)
+        var queue = BridgeQueue()
+        let named = ShortcutRequest(name: "A & B", value: nil, input: "1+2 & 3")
+        let test = queue.enqueue(named, due: start.addingTimeInterval(10), test: true)!
+        let first = queue.enqueue(named, due: start, test: false)!
+        let second = queue.enqueue(named, due: start, test: false)!
+        precondition(queue.acknowledge(first.id) == nil)
+        precondition(queue.claim(at: start)?.id == first.id)
+        precondition(queue.claim(at: start, id: first.id) == nil)
+        queue = try JSONDecoder().decode(BridgeQueue.self, from: JSONEncoder().encode(queue))
+        precondition(queue.claim(at: start)?.id == second.id)
+        precondition(queue.claim(at: start) == nil)
+        precondition(queue.acknowledge(second.id)?.request.input == named.input)
+        precondition(queue.acknowledge(second.id) == nil)
+        precondition(queue.claim(at: start.addingTimeInterval(10))?.id == test.id)
+        precondition(queue.acknowledge(first.id)?.id == first.id)
+        _ = queue.enqueue(named, due: start, test: false)
+        precondition(queue.claim(at: start.addingTimeInterval(45)) == nil)
+        precondition(queue.prune(at: start.addingTimeInterval(45)).count == 1)
+        precondition(queue.prune(at: start.addingTimeInterval(310)).count == 1)
+        let textURL = URLComponents(url: named.url!, resolvingAgainstBaseURL: false)!
+        precondition(textURL.queryItems?.last?.value == named.input)
+        print("Bridge queue, identity, expiration, fallback and input checks passed")
         let request = ShortcutRequest(name: "A + B & C", value: 78)
         let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
         precondition(query.map(\.value) == [request.name, "text", "78"])

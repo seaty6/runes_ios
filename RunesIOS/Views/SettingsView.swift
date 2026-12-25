@@ -72,6 +72,10 @@ struct SettingsView<Advanced: View>: View {
                             HStack { Text("Rotary dial").font(.bodyText); Spacer(); Chevron() }.panelRow()
                         }.buttonStyle(.plain)
                         Rule()
+                        NavigationLink { ShortcutBridgeSettings() } label: {
+                            HStack { Text("Shortcut Bridge").font(.bodyText); Spacer(); Chevron() }.panelRow()
+                        }.buttonStyle(.plain)
+                        Rule()
                         NavigationLink { DiagnosticsPage() } label: {
                             HStack { Text("Diagnostics").font(.bodyText); Spacer(); Chevron() }.panelRow()
                         }.buttonStyle(.plain)

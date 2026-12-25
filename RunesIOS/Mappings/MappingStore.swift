@@ -338,8 +338,8 @@ final class MappingStore: ObservableObject {
         case .openURL(let text):
             guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)) else { return false }
             return await UIApplication.shared.open(url)
-        case .runShortcut(let name):
-            return await ShortcutDelivery.send(name)
+        case .runShortcut(let name, let input):
+            return await ShortcutDelivery.send(name, input: input)
         case .apiCall(let method, let text, let headers, let body, let timeoutMs):
             guard let url = URL(string: text) else { return false }
             var request = URLRequest(url: url, timeoutInterval: Double(timeoutMs) / 1000)

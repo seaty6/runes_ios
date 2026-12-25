@@ -490,7 +490,7 @@ struct MappingEditor: View {
                                 if let problem = action.problem {
                                     Text(problem).font(.caption).foregroundStyle(Color.ink).underline()
                                 } else if action.kind.needsForeground {
-                                    Text(action.kind == .runShortcut ? "Tap notification when locked" : "Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
+                                    Text(action.kind == .runShortcut ? "Bridge or notification when locked" : "Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -595,7 +595,7 @@ private struct ActionEditor: View {
                     if let problem = current.problem {
                         Text(problem).font(.caption).foregroundStyle(Color.muted)
                     } else if action.kind.needsForeground {
-                        Text(action.kind == .runShortcut ? "If Runes is in the background, tap the latest notification and unlock to run." : "Runs only while Runes is on screen. iPhone doesn’t let apps open other apps from the background.")
+                        Text(action.kind == .runShortcut ? "For hands-free background requests, set up Settings → Shortcut Bridge. Otherwise tap the notification." : "Runs only while Runes is on screen. iPhone doesn’t let apps open other apps from the background.")
                             .font(.caption).foregroundStyle(Color.muted)
                     }
                 }
@@ -630,9 +630,13 @@ private struct ActionEditor: View {
                 }
             }
             NavigationLink("Tesla settings for all profiles") { TeslaSettings() }
-        case .runShortcut(let name):
+        case .runShortcut(let name, let input):
             field("Shortcut name", "Exactly as it appears in Shortcuts") {
-                TextField("My shortcut", text: Binding(get: { name }, set: { action = .runShortcut($0) }))
+                TextField("My shortcut", text: Binding(get: { name }, set: { action = .runShortcut($0, input: input) }))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            field("Text input", "Optional. Passed to the shortcut as text.") {
+                TextField("No input", text: Binding(get: { input ?? "" }, set: { action = .runShortcut(name, input: $0.isEmpty ? nil : $0) }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
         case .openURL(let url):

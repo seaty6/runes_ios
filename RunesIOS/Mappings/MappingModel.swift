@@ -364,7 +364,7 @@ struct DialBinding: Codable, Hashable, Sendable {
 
 enum MappingAction: Codable, Hashable, Sendable {
     case openURL(String)
-    case runShortcut(String)
+    case runShortcut(String, input: String? = nil)
     case apiCall(method: HTTPMethod, url: String, headers: [String: String], body: String, timeoutMs: Int)
     case notify(title: String, body: String)
     case copyText(String)
@@ -440,7 +440,7 @@ enum MappingAction: Codable, Hashable, Sendable {
     func label(profiles: [MappingProfile] = []) -> String {
         switch self {
         case .openURL(let url): return url.isEmpty ? "Open a link" : "Open \(Self.host(url))"
-        case .runShortcut(let name): return name.isEmpty ? "Run a shortcut" : "Run “\(name)”"
+        case .runShortcut(let name, _): return name.isEmpty ? "Run a shortcut" : "Run “\(name)”"
         case .apiCall(let method, let url, _, _, _): return "\(method.rawValue) \(Self.host(url))"
         case .notify(let title, let body): return "Notify “\(body.isEmpty ? title : body)”"
         case .copyText(let text): return "Copy “\(text.prefix(24))”"
@@ -465,7 +465,7 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .openURL(let text):
             guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)), let scheme = url.scheme, !scheme.isEmpty else { return "Enter a link, like https://example.com or music://." }
             return nil
-        case .runShortcut(let name): return name.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter the shortcut’s exact name." : nil
+        case .runShortcut(let name, _): return name.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter the shortcut’s exact name." : nil
         case .apiCall(_, let text, let headers, _, let timeoutMs):
             guard let url = URL(string: text), ["http", "https"].contains(url.scheme ?? ""), url.host() != nil else { return "Enter an http or https URL." }
             if url.user() != nil || url.password() != nil { return "Put credentials in a header, not the URL." }

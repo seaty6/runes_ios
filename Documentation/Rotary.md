@@ -53,4 +53,15 @@ In Shortcuts → Automation, choose Bluetooth, select the paired AirPods or the 
 
 Selecting a Tesla profile, running a Tesla action, or starting a Tesla dial attempts to connect with the saved key. A new connection needs an unlocked phone. The first dial may take a few seconds to become ready. Release cancels the adjustment. Runes never replays a submitted command automatically.
 
-These Shortcuts actions run in the background. In the other direction, a gesture mapped to a named Apple Shortcut uses the Shortcuts URL while Runes is on screen. In the background, it offers a notification to tap. For hands-free control, assign a supported direct action instead.
+These Shortcuts actions run in the background. In the other direction, a gesture mapped to a named Apple Shortcut uses the Shortcuts URL while Runes is on screen. The default background behavior is a notification to tap. You can opt into the notification bridge for hands-free use.
+
+## Test the notification bridge on iOS 27
+
+1. In Runes → Settings → Shortcut Bridge, turn on the bridge and allow notifications. Keep notifications on immediate delivery.
+2. In Shortcuts, create one personal automation using **When I Receive a Notification**. Select Runes and filter the title to **Runes Bridge**. Allow automatic execution and enable **Allow Running When Locked** in the automation shortcut’s privacy settings.
+3. Add **Get Pending Shortcut** from Runes. Call the output Request. Add **Acknowledge Shortcut** from Runes. In the Request ID field, select the output of Get Pending Shortcut and choose its **Request ID** property.
+4. In Runes, tap **Schedule test in 10 seconds**, lock the phone immediately and wait 20 seconds without tapping the notification. Check Shortcut Bridge and Diagnostics. **Test acknowledged** means both actions ran. An acknowledgment proves control returned to the automation, not the outcome of a downstream service.
+5. Between the two actions add **If** on the request’s **Is Test** property. In the false branch add **Run Shortcut**. Hold the shortcut parameter to select a variable, then choose the request’s **Shortcut Name** property. Pass **Text Input** as the input. Keep the acknowledgment after End If. If the picker requires a Shortcut object, use Get My Shortcuts and match the name exactly before running it.
+6. Map a gesture to a harmless shortcut and test in the background. Individual actions may still require permission or unlocking.
+
+Requests are consumed once in arrival order. Tapping an unclaimed request manually uses the Shortcuts URL and may require unlocking. Pickup expires in 45 seconds. Acknowledgments expire five minutes after pickup. Expired entries are pruned on the next bridge interaction. Disabling the bridge clears the queue. Unclaimed requests and inputs are stored locally, so avoid putting secrets in the text input.

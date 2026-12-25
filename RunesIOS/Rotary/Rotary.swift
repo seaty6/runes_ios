@@ -6,10 +6,10 @@ import UIKit
 enum ShortcutDelivery {
     static let identifier = "runes.pending.shortcut"
 
-    static func send(_ name: String, value: Int? = nil) async -> Bool {
+    static func send(_ name: String, input: String? = nil) async -> Bool {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return false }
-        let request = ShortcutRequest(name: clean, value: value)
+        let request = ShortcutRequest(name: clean, value: nil, input: input)
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
         if UIApplication.shared.applicationState == .active, let url = request.url,
@@ -17,9 +17,12 @@ enum ShortcutDelivery {
             CommandHistory.shared.add("Command", "Handed off to Shortcuts")
             return true
         }
+        if UserDefaults.standard.bool(forKey: ShortcutBridge.preference) {
+            return await ShortcutBridge.shared.post(request)
+        }
         let note = UNMutableNotificationContent()
         note.title = "Run Shortcut"
-        note.body = "Tap to open Shortcuts and run “\(clean)”" + (value.map { " with \($0)" } ?? "")
+        note.body = "Tap to open Shortcuts and run “\(clean)”"
         guard let payload = try? JSONEncoder().encode(request) else { return false }
         note.userInfo = ["shortcut": payload]
         let settings = await center.notificationSettings()
@@ -282,5 +285,157 @@ struct DialSettings: View {
                 Text("Choose a live control for each finger in Gestures. Rotate takes priority over a plain hold. Hold until ready, then turn. Orientation is requested for up to 12 seconds per pinch. Other motion mappings and the Mac relay can keep sensors on.")
             }
         }.navigationTitle("Rotary dial")
+    }
+}
+
+@MainActor
+final class ShortcutBridge: ObservableObject {
+    static let shared = ShortcutBridge()
+    static let preference = "runes.bridge.enabled"
+    private let key = "runes.bridge.queue.v1"
+    private let center = UNUserNotificationCenter.current()
+    private var queue: BridgeQueue
+    @Published private(set) var status: String
+
+    private init() {
+        queue = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(BridgeQueue.self, from: $0) } ?? BridgeQueue()
+        status = UserDefaults.standard.string(forKey: "runes.bridge.status") ?? "No requests yet"
+        prune()
+    }
+
+    private func record(_ message: String) {
+        status = message
+        UserDefaults.standard.set(message, forKey: "runes.bridge.status")
+        CommandHistory.shared.add("Command", "Bridge · " + message)
+        CommandHistory.shared.flush()
+    }
+
+    private func save() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(queue), forKey: key)
+    }
+
+    private func remove(_ items: [BridgeQueue.Item]) {
+        let ids = items.map(\.notificationID)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    func prune() {
+        let expired = queue.prune(at: Date())
+        guard !expired.isEmpty else { return }
+        remove(expired)
+        save()
+        record(expired.last?.claimed == nil ? "Expired before pickup" : "No acknowledgment received")
+    }
+
+    func reset() {
+        remove(queue.items)
+        queue = BridgeQueue()
+        save()
+        record("Disabled · requests cleared")
+    }
+
+    func post(_ request: ShortcutRequest, test: Bool = false) async -> Bool {
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            record("Allow notifications for Runes in iOS Settings")
+            return false
+        }
+        guard UserDefaults.standard.bool(forKey: Self.preference) else { return false }
+        prune()
+        let due = Date().addingTimeInterval(test ? 10 : 0)
+        guard let item = queue.enqueue(request, due: due, test: test) else {
+            record("Queue full · check the automation")
+            return false
+        }
+        save()
+        let note = UNMutableNotificationContent()
+        note.title = "Runes Bridge"
+        note.body = test ? "Test request · check Shortcut Bridge for the result." : "Shortcut requested. Tap to run manually if needed."
+        note.userInfo = ["bridge": item.id]
+        let trigger = test ? UNTimeIntervalNotificationTrigger(timeInterval: 10, repeats: false) : nil
+        record(test ? "Test scheduled · lock within 10 seconds" : "Request queued")
+        do {
+            try await center.add(UNNotificationRequest(identifier: item.notificationID, content: note, trigger: trigger))
+        } catch {
+            queue.discard(item.id)
+            save()
+            record("Could not post notification")
+            return false
+        }
+        if !queue.items.contains(where: { $0.id == item.id && $0.claimed == nil }) { remove([item]) }
+        return true
+    }
+
+    func claim(id: String? = nil) -> BridgeQueue.Item? {
+        prune()
+        guard UserDefaults.standard.bool(forKey: Self.preference),
+              let item = queue.claim(at: Date(), id: id) else { return nil }
+        save()
+        remove([item])
+        let ms = max(0, Int(Date().timeIntervalSince(item.due) * 1000))
+        record((item.test ? "Test · " : "") + (id == nil ? "Automation picked up" : "Manual tap") + " · \(ms) ms")
+        return item
+    }
+
+    func claimedRequest(_ id: String) -> BridgeQueue.Item? {
+        prune()
+        return queue.items.first { $0.id == id && $0.claimed != nil }
+    }
+
+    func acknowledge(_ id: String) -> Bool {
+        prune()
+        guard let item = queue.acknowledge(id) else { return false }
+        save()
+        remove([item])
+        let ms = max(0, Int(Date().timeIntervalSince(item.due) * 1000))
+        record((item.test ? "Test acknowledged" : "Automation acknowledged") + " · \(ms) ms total")
+        return true
+    }
+
+    func tapped(_ id: String) async {
+        guard let item = claim(id: id) else { return }
+        queue.discard(id)
+        save()
+        if item.test { record("Test tapped manually · repeat without tapping"); return }
+        guard let data = try? JSONEncoder().encode(item.request) else { return }
+        await ShortcutDelivery.tapped(data)
+    }
+}
+
+struct ShortcutBridgeSettings: View {
+    @AppStorage(ShortcutBridge.preference) private var enabled = false
+    @ObservedObject private var bridge = ShortcutBridge.shared
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Use notification bridge", isOn: $enabled)
+                    .onChange(of: enabled) { _, on in
+                        if on { MappingStore.shared.requestNotificationPermission() }
+                        else { bridge.reset() }
+                    }
+                if enabled { Text(bridge.status).font(.callout).foregroundStyle(.secondary) }
+            } footer: {
+                Text("For iOS 27 and later. Runes sends a silent notification when a gesture requests a Shortcut in the background. Foreground gestures still open Shortcuts directly.")
+            }
+            Section("1 · Create one automation in Shortcuts") {
+                Text("Choose When I Receive a Notification. Select Runes and filter Title to Runes Bridge. Allow it to run automatically, including while locked.")
+                Text("Add Get Pending Shortcut from Runes. Rename its result Request if helpful.")
+                Text("Add Acknowledge Shortcut from Runes. For Request ID, select the Request variable and choose its Request ID property.")
+            }
+            Section("2 · Verify the bridge") {
+                Button("Schedule test in 10 seconds") {
+                    Task { _ = await bridge.post(ShortcutRequest(name: "", value: nil), test: true) }
+                }.disabled(!enabled)
+                Text("Lock your phone, wait 20 seconds without tapping, then return here. Look for Test acknowledged. This checks the automation round trip without running a mapped action.")
+            }
+            Section("3 · Connect your shortcuts") {
+                Text("Between the two actions, insert If Request → Is Test is false. Inside If, add Run Shortcut. Set its shortcut to Request → Shortcut Name and its input to Request → Text Input. Keep Acknowledge Shortcut after End If.")
+                Text("Use a harmless shortcut first. Some actions require unlocking. Requests expire after 45 seconds. For a manual handoff, tap an unclaimed notification.")
+            }
+        }
+        .navigationTitle("Shortcut Bridge")
+        .onAppear { bridge.prune() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in bridge.prune() }
     }
 }
