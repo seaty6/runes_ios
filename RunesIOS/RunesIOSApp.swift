@@ -34,8 +34,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             await ShortcutBridge.shared.tapped(id)
             return
         }
-        guard
-              request.identifier == "runes.pending.shortcut",
+        guard request.identifier == "runes.pending.shortcut" || request.identifier.hasPrefix("runes.pending.shortcut."),
               let data = request.content.userInfo["shortcut"] as? Data else { return }
         Task { @MainActor in await ShortcutDelivery.tapped(data) }
     }
@@ -43,7 +42,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         OrientationLock.allowed
     }
-    func applicationDidBecomeActive(_ application: UIApplication) { lifecycle("foreground") }
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) { VehicleControl.shared.unlocked() }
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        lifecycle("foreground")
+        if application.isProtectedDataAvailable { VehicleControl.shared.unlocked() }
+    }
     func applicationWillResignActive(_ application: UIApplication) { lifecycle("inactive") }
     func applicationDidEnterBackground(_ application: UIApplication) { lifecycle("background") }
     func applicationWillEnterForeground(_ application: UIApplication) { lifecycle("inactive") }

@@ -35,6 +35,24 @@ struct MappingEngineTests {
     }
 
     static func main() {
+        let legacyShortcut = Data(#"{"runShortcut":{"_0":"Old","input":"abc"}}"#.utf8)
+        let oldShortcut = try! JSONDecoder().decode(MappingAction.self, from: legacyShortcut)
+        precondition(oldShortcut == .runShortcut("Old", input: "abc"))
+        for mode in ShortcutRoute.allCases {
+            let configured = MappingAction.runShortcut("A + B", input: nil, route: mode)
+            let data = try! JSONEncoder().encode(configured)
+            let copy = try! JSONDecoder().decode(MappingAction.self, from: data)
+            precondition(copy == configured && copy.problem == nil)
+            if mode != .automatic {
+                precondition(mode.resolved(active: false, bridgeEnabled: true) == mode)
+                precondition(mode.resolved(active: true, bridgeEnabled: false) == mode)
+            }
+        }
+        precondition(ShortcutRoute.automatic.resolved(active: false, bridgeEnabled: true) == .bridge)
+        precondition(ShortcutRoute.automatic.resolved(active: false, bridgeEnabled: false) == .tap)
+        precondition(ShortcutRoute.automatic.resolved(active: true, bridgeEnabled: true) == .direct)
+        precondition(MappingAction.runShortcut("Demo", input: "text", route: .named).problem != nil)
+        precondition(ShortcutRoute.trigger(" One ") != ShortcutRoute.trigger("Two"))
         let commands = VehicleAction.sections.flatMap { $0.actions }
         precondition(commands.count == VehicleAction.allCases.count && Set(commands) == Set(VehicleAction.allCases))
         precondition(VehicleAction.unlock.needsConfirmation && VehicleAction.drive.needsConfirmation)

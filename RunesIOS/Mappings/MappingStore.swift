@@ -307,7 +307,7 @@ final class MappingStore: ObservableObject {
                 case .tesla(let command): title = VehicleControl.shared.title(command)
                 default: title = action.label(profiles: library.profiles)
                 }
-                if action.kind.needsForeground && action.kind != .runShortcut && !foreground {
+                if (action.kind.needsForeground || action.foregroundShortcut) && !foreground {
                     titles.append(title + " · skipped")
                     feedback.show(titles.joined(separator: " → "), for: id)
                     log.add("Command", "\(label) · skipped in background")
@@ -333,13 +333,13 @@ final class MappingStore: ObservableObject {
     /// Returns false when the action failed.
     @discardableResult
     private func perform(_ action: MappingAction, from mapping: Mapping?) async -> Bool {
-        if action.kind != .runShortcut && action.kind.needsForeground && !foreground { return true }
+        if action.kind.needsForeground && !foreground { return true }
         switch action {
         case .openURL(let text):
             guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)) else { return false }
             return await UIApplication.shared.open(url)
-        case .runShortcut(let name, let input):
-            return await ShortcutDelivery.send(name, input: input)
+        case .runShortcut(let name, let input, let route):
+            return await ShortcutDelivery.send(name, input: input, route: route ?? .automatic)
         case .apiCall(let method, let text, let headers, let body, let timeoutMs):
             guard let url = URL(string: text) else { return false }
             var request = URLRequest(url: url, timeoutInterval: Double(timeoutMs) / 1000)

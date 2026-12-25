@@ -285,6 +285,7 @@ struct StepChips: View {
 // MARK: Editor
 
 struct MappingEditor: View {
+    @AppStorage(ShortcutBridge.preference) private var bridgeEnabled = false
     @ObservedObject var store: MappingStore
     let mappingID: String
     let title: String
@@ -414,6 +415,9 @@ struct MappingEditor: View {
 
     private func liveText(_ m: Mapping) -> String {
         if m.isLive {
+            if m.actions.contains(where: { $0.kind == .runShortcut }) {
+                return "Each Shortcut uses the delivery option shown below. Tap an action to configure it."
+            }
             if m.actions.contains(where: { $0.kind == .tesla }) { return "Connects automatically using the saved Tesla key." }
             if m.actions.contains(where: { $0.kind.needsForeground }) { return "Runs when you make it. Opening apps needs Runes on screen." }
             return "Runs when you make it, also while your phone is locked."
@@ -489,8 +493,10 @@ struct MappingEditor: View {
                                 Text(action.label(profiles: store.library.profiles)).font(.bodyText).lineLimit(1)
                                 if let problem = action.problem {
                                     Text(problem).font(.caption).foregroundStyle(Color.ink).underline()
+                                } else if case .runShortcut(_, _, let route) = action {
+                                    Text((route ?? .automatic).detail(bridgeEnabled: bridgeEnabled)).font(.caption).foregroundStyle(Color.muted)
                                 } else if action.kind.needsForeground {
-                                    Text(action.kind == .runShortcut ? "Bridge or notification when locked" : "Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
+                                    Text("Needs Runes on screen").font(.caption).foregroundStyle(Color.muted)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -595,7 +601,7 @@ private struct ActionEditor: View {
                     if let problem = current.problem {
                         Text(problem).font(.caption).foregroundStyle(Color.muted)
                     } else if action.kind.needsForeground {
-                        Text(action.kind == .runShortcut ? "For hands-free background requests, set up Settings → Shortcut Bridge. Otherwise tap the notification." : "Runs only while Runes is on screen. iPhone doesn’t let apps open other apps from the background.")
+                        Text("Runs only while Runes is on screen.")
                             .font(.caption).foregroundStyle(Color.muted)
                     }
                 }
@@ -630,15 +636,8 @@ private struct ActionEditor: View {
                 }
             }
             NavigationLink("Tesla settings for all profiles") { TeslaSettings() }
-        case .runShortcut(let name, let input):
-            field("Shortcut name", "Exactly as it appears in Shortcuts") {
-                TextField("My shortcut", text: Binding(get: { name }, set: { action = .runShortcut($0, input: input) }))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-            field("Text input", "Optional. Passed to the shortcut as text.") {
-                TextField("No input", text: Binding(get: { input ?? "" }, set: { action = .runShortcut(name, input: $0.isEmpty ? nil : $0) }))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
+        case .runShortcut(let name, let input, let route):
+            ShortcutActionFields(action: $action, name: name, input: input, route: route ?? .automatic)
         case .openURL(let url):
             field("Link", "A web address, or an app link such as music:// or maps://") {
                 TextField("https://", text: Binding(get: { url }, set: { action = .openURL($0) }))
@@ -898,6 +897,64 @@ extension MappingAction {
         case .spotify(.nextDevice): .headphones
         case .spotify(.toggleShuffle), .spotify(.cycleRepeat): .rotateCcw
         default: kind.icon
+        }
+    }
+}
+
+
+private struct ShortcutActionFields: View {
+    @Binding var action: MappingAction
+    let name: String
+    let input: String?
+    let route: ShortcutRoute
+    @AppStorage(ShortcutBridge.preference) private var bridgeEnabled = false
+    @State private var openFailed = false
+
+    private var clean: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionLabel("Shortcut name")
+            TextField("Exact name in Shortcuts", text: Binding(get: { name }, set: {
+                action = .runShortcut($0, input: input, route: route)
+            }))
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .padding(Metric.inset).panel()
+            SectionLabel("Delivery for this action")
+            Picker("Delivery", selection: Binding(get: { route }, set: { next in
+                action = .runShortcut(name, input: input, route: next)
+                if next != .direct { MappingStore.shared.requestNotificationPermission() }
+            })) {
+                ForEach(ShortcutRoute.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading).panel()
+            Text(route.detail(bridgeEnabled: bridgeEnabled)).font(.caption).foregroundStyle(Color.muted)
+            if route != .named || input?.isEmpty == false {
+                SectionLabel("Text input")
+                TextField("Optional", text: Binding(get: { input ?? "" }, set: {
+                    action = .runShortcut(name, input: $0.isEmpty ? nil : $0, route: route)
+                }))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(Metric.inset).panel()
+            }
+            if route == .named {
+                Text("In Shortcuts, choose Edit → Automation → When I Receive a Notification. Select Runes and filter Title to the copied text. Allow automatic execution while locked. Return here and save.")
+                    .font(.callout)
+                Text(ShortcutRoute.trigger(clean)).font(.caption).textSelection(.enabled)
+                Button("Copy title and edit Shortcut") {
+                    UIPasteboard.general.string = ShortcutRoute.trigger(clean)
+                    var url = URLComponents(string: "shortcuts://open-shortcut")
+                    url?.queryItems = [URLQueryItem(name: "name", value: clean)]
+                    let encoded = url?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+                    url?.percentEncodedQuery = encoded
+                    guard let target = url?.url else { openFailed = true; return }
+                    UIApplication.shared.open(target) { ok in openFailed = !ok }
+                }.disabled(clean.isEmpty)
+                if openFailed { Text("Title copied. Open Shortcuts manually.").font(.caption) }
+                Text("Use one trigger per name. Update the filter if you rename the Shortcut.").font(.caption).foregroundStyle(Color.muted)
+            } else if route == .automatic || route == .bridge {
+                NavigationLink("Shared bridge setup and test") { ShortcutBridgeSettings() }
+                Text("One automation serves all bridge actions. Include Run Shortcut between pickup and acknowledgment.").font(.caption).foregroundStyle(Color.muted)
+            }
         }
     }
 }

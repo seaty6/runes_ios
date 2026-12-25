@@ -362,9 +362,36 @@ struct DialBinding: Codable, Hashable, Sendable {
     var target: ScaleTarget = .disabled
 }
 
+enum ShortcutRoute: String, Codable, CaseIterable, Sendable {
+    case automatic = "Automatic"
+    case bridge = "Always use bridge"
+    case named = "Dedicated notification"
+    case tap = "Tap to run"
+    case direct = "Foreground only"
+
+    func resolved(active: Bool, bridgeEnabled: Bool) -> Self {
+        guard self == .automatic else { return self }
+        return active ? .direct : bridgeEnabled ? .bridge : .tap
+    }
+
+    func detail(bridgeEnabled: Bool) -> String {
+        switch self {
+        case .automatic: bridgeEnabled ? "Direct on screen · bridge in background" : "Direct on screen · tap in background"
+        case .bridge: "Uses the shared Runes Bridge automation, even on screen."
+        case .named: "One notification trigger for this Shortcut. Its name appears on the Lock Screen. No text input."
+        case .tap: "Always wait for a notification tap."
+        case .direct: "Open Shortcuts only when Runes is on screen."
+        }
+    }
+
+    static func trigger(_ name: String) -> String {
+        "Runes · " + name.trimmingCharacters(in: .whitespacesAndNewlines) + " · Run"
+    }
+}
+
 enum MappingAction: Codable, Hashable, Sendable {
     case openURL(String)
-    case runShortcut(String, input: String? = nil)
+    case runShortcut(String, input: String? = nil, route: ShortcutRoute? = nil)
     case apiCall(method: HTTPMethod, url: String, headers: [String: String], body: String, timeoutMs: Int)
     case notify(title: String, body: String)
     case copyText(String)
@@ -402,8 +429,8 @@ enum MappingAction: Codable, Hashable, Sendable {
             case .changeProfile, .moveProfile: "Profiles"
             }
         }
-        /// Opening apps needs Runes on screen; everything else also runs while the phone is locked.
-        var needsForeground: Bool { self == .runShortcut || self == .openURL || self == .copyText || self == .haptic }
+        /// These actions require foreground access regardless of their settings.
+        var needsForeground: Bool { self == .openURL || self == .copyText || self == .haptic }
         var template: MappingAction {
             switch self {
             case .runShortcut: .runShortcut("")
@@ -419,6 +446,11 @@ enum MappingAction: Codable, Hashable, Sendable {
             case .spotify: .spotify(.playPause)
             }
         }
+    }
+
+    var foregroundShortcut: Bool {
+        if case .runShortcut(_, _, .direct) = self { return true }
+        return false
     }
 
     var kind: Kind {
@@ -440,7 +472,7 @@ enum MappingAction: Codable, Hashable, Sendable {
     func label(profiles: [MappingProfile] = []) -> String {
         switch self {
         case .openURL(let url): return url.isEmpty ? "Open a link" : "Open \(Self.host(url))"
-        case .runShortcut(let name, _): return name.isEmpty ? "Run a shortcut" : "Run “\(name)”"
+        case .runShortcut(let name, _, _): return name.isEmpty ? "Run a shortcut" : "Run “\(name)”"
         case .apiCall(let method, let url, _, _, _): return "\(method.rawValue) \(Self.host(url))"
         case .notify(let title, let body): return "Notify “\(body.isEmpty ? title : body)”"
         case .copyText(let text): return "Copy “\(text.prefix(24))”"
@@ -465,7 +497,9 @@ enum MappingAction: Codable, Hashable, Sendable {
         case .openURL(let text):
             guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)), let scheme = url.scheme, !scheme.isEmpty else { return "Enter a link, like https://example.com or music://." }
             return nil
-        case .runShortcut(let name, _): return name.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter the shortcut’s exact name." : nil
+        case .runShortcut(let name, let input, let route):
+            if route == .named && !(input ?? "").isEmpty { return "Clear the input or use the shared bridge." }
+            return name.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter the shortcut’s exact name." : nil
         case .apiCall(_, let text, let headers, _, let timeoutMs):
             guard let url = URL(string: text), ["http", "https"].contains(url.scheme ?? ""), url.host() != nil else { return "Enter an http or https URL." }
             if url.user() != nil || url.password() != nil { return "Put credentials in a header, not the URL." }

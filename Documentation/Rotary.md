@@ -51,7 +51,7 @@ In Shortcuts → Automation, choose Bluetooth, select the paired AirPods or the 
 
 **Get Current Runes Profile** returns the active name for If conditions. **Is Runes Connected to Tesla** checks the current Bluetooth key connection without scanning. This connection is independent of the car’s audio pairing.
 
-Selecting a Tesla profile, running a Tesla action, or starting a Tesla dial attempts to connect with the saved key. A new connection needs an unlocked phone. The first dial may take a few seconds to become ready. Release cancels the adjustment. Runes never replays a submitted command automatically.
+Selecting a Tesla profile, running a Tesla action, or starting a Tesla dial attempts to connect with the saved key. A new connection needs an unlocked phone. After a locked connection attempt, unlocking can establish the session. Repeat the gesture to issue the command. Runes retries a failed connection once before sending a command. Two failed handshakes during a foreground gesture can offer key-card pairing with the existing key. Approve only while parked. Once approved, the next gesture also verifies the key. The first dial may take a few seconds to become ready. Release cancels the adjustment. Runes never replays a submitted command automatically.
 
 These Shortcuts actions run in the background. In the other direction, a gesture mapped to a named Apple Shortcut uses the Shortcuts URL while Runes is on screen. The default background behavior is a notification to tap. You can opt into the notification bridge for hands-free use.
 
@@ -64,4 +64,17 @@ These Shortcuts actions run in the background. In the other direction, a gesture
 5. Between the two actions add **If** on the request’s **Is Test** property. In the false branch add **Run Shortcut**. Hold the shortcut parameter to select a variable, then choose the request’s **Shortcut Name** property. Pass **Text Input** as the input. Keep the acknowledgment after End If. If the picker requires a Shortcut object, use Get My Shortcuts and match the name exactly before running it.
 6. Map a gesture to a harmless shortcut and test in the background. Individual actions may still require permission or unlocking.
 
-Requests are consumed once in arrival order. Tapping an unclaimed request manually uses the Shortcuts URL and may require unlocking. Pickup expires in 45 seconds. Acknowledgments expire five minutes after pickup. Expired entries are pruned on the next bridge interaction. Disabling the bridge clears the queue. Unclaimed requests and inputs are stored locally, so avoid putting secrets in the text input.
+Requests are consumed once in arrival order. Tapping an unclaimed request manually uses the Shortcuts URL and may require unlocking. Pickup expires in 45 seconds. Acknowledgments expire five minutes after pickup. Expired entries are pruned on the next bridge interaction. Use Clear pending requests to clear the queue. Unclaimed requests and inputs are stored locally, so avoid putting secrets in the text input.
+
+
+## Choose delivery per Shortcut action
+
+In Gestures, open the mapping and tap an individual Shortcut action. Its name, text input, and delivery choice are stored independently. Existing actions retain Automatic.
+
+- **Automatic** opens Shortcuts in the foreground. In the background it follows the Bridge automatic actions setting, falling back to a notification tap when disabled.
+- **Always use bridge** uses the shared automation even in the foreground. This choice overrides the automatic setting.
+- **Dedicated notification** uses the Shortcut name in the notification title. Tap **Copy title and edit Shortcut**. In Shortcuts add the Runes notification trigger to the existing Shortcut and filter Title to the copied value. Save the mapping back in Runes. No shared bridge actions are needed. Use unique names and update the filter if you rename a Shortcut. The name can be visible on the Lock Screen. This mode has no text input or acknowledgment.
+- **Tap to run** posts a separate manual notification for each request.
+- **Foreground only** skips the action when Runes is in the background.
+
+For several actions, choose Add action multiple times. Runes submits requests in order. Shortcuts can finish asynchronously. Use one parent Apple Shortcut for steps that depend on each other's output or completion.

@@ -58,6 +58,8 @@ final class VehicleControl: ObservableObject {
         didSet { UserDefaults.standard.set(heat, forKey: "tesla.level") }
     }
 
+    private var reconnectWhenUnlocked = false
+    private var lastPairingOffer = Date.distantPast
     private var connectionEpoch = 0
     private var profileEpoch = 0
 
@@ -68,7 +70,17 @@ final class VehicleControl: ObservableObject {
     }
 
     /// Join an existing connection attempt. Never retry a command after submission.
-    private func ensureConnection() async -> Bool {
+    func unlocked() {
+        guard reconnectWhenUnlocked else { return }
+        reconnectWhenUnlocked = false
+        let epoch = profileEpoch
+        Task {
+            guard epoch == profileEpoch, !working, !connected else { return }
+            _ = await ensureConnection(offerPairing: false)
+        }
+    }
+
+    private func ensureConnection(offerPairing: Bool = true) async -> Bool {
         let epoch = connectionEpoch
         let profile = profileEpoch
         if await isConnected() { return !Task.isCancelled && profile == profileEpoch }
@@ -78,22 +90,24 @@ final class VehicleControl: ObservableObject {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
             }
         } else {
-            guard !busy, !awaitingCard, !vin.isEmpty else {
+            guard !busy, !vin.isEmpty else {
                 status = busy ? "Previous request still in progress." : "Finish pairing in Settings → Tesla."
                 return false
             }
             guard UIApplication.shared.isProtectedDataAvailable else {
+                reconnectWhenUnlocked = true
                 status = "Unlock iPhone to reconnect to Tesla."
                 return false
             }
-            CommandHistory.shared.add("Tesla", "Connecting with saved key")
-            await connect(vin)
+            CommandHistory.shared.add("Tesla", awaitingCard ? "Checking key-card approval" : "Connecting with saved key")
+            await connect(vin, offerPairing: offerPairing)
         }
         guard !Task.isCancelled, epoch == connectionEpoch, profile == profileEpoch else { return false }
         return await isConnected()
     }
 
     func disconnect() {
+        reconnectWhenUnlocked = false
         connectionEpoch += 1
         Rotary.shared.cancel()
         watch?.cancel()
@@ -103,11 +117,14 @@ final class VehicleControl: ObservableObject {
         Task { await old?.disconnect() }
     }
 
-    func connect(_ input: String, enroll: Bool = false) async {
+    func connect(_ input: String, enroll: Bool = false, offerPairing: Bool = false) async {
         let id = input.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !working, !busy, id.range(of: "^[A-HJ-NPR-Z0-9]{17}$", options: .regularExpression) != nil
         else { status = "Use a 17-character VIN and wait for any current request."; return }
         let epoch = connectionEpoch
+        let profile = profileEpoch
+        let verifying = awaitingCard
+        reconnectWhenUnlocked = false
         working = true
         connected = false
         let task = UIApplication.shared.beginBackgroundTask(withName: "Tesla connection")
@@ -116,7 +133,7 @@ final class VehicleControl: ObservableObject {
             if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         }
         watch?.cancel()
-        connected = false; awaitingCard = false
+        awaitingCard = false
         await client?.disconnect()
         guard connectionEpoch == epoch else { return }
         client = nil
@@ -130,15 +147,57 @@ final class VehicleControl: ObservableObject {
             }
             vin = id
             UserDefaults.standard.set(id, forKey: "tesla.vin")
-            let link = TeslaVehicleClient(vin: id, keyStore: keys)
-            client = link
-            status = "Looking for Model Y…"
-            try await link.connect(mode: enroll ? .pairing : .normal, timeout: .seconds(15))
-            guard client === link else { await link.disconnect(); return }
-            if enroll {
+            var requestCard = enroll
+            var attempt = 0
+            var failedHandshakes = 0
+            let link: TeslaVehicleClient
+            while true {
+                guard connectionEpoch == epoch, profile == profileEpoch, !Task.isCancelled else { return }
+                let candidate = TeslaVehicleClient(vin: id, keyStore: keys)
+                client = candidate
+                status = requestCard ? "Connecting for key-card pairing…" : attempt == 0 ? "Looking for Model Y…" : "Retrying saved key…"
+                do {
+                    try await candidate.connect(mode: requestCard ? .pairing : .normal, timeout: .seconds(requestCard ? 15 : 5))
+                    guard client === candidate, profile == profileEpoch, !Task.isCancelled else {
+                        await candidate.disconnect()
+                        if client === candidate { client = nil }
+                        return
+                    }
+                    link = candidate
+                    break
+                } catch {
+                    await candidate.disconnect()
+                    guard client === candidate, epoch == connectionEpoch, profile == profileEpoch, !Task.isCancelled else { return }
+                    client = nil
+                    guard !requestCard, let failure = error as? TeslaBLEError else { throw error }
+                    if case .handshakeFailed = failure { failedHandshakes += 1 }
+                    switch failure {
+                    case .scanTimeout, .notConnected, .connectionFailed, .serviceNotFound, .characteristicsNotFound, .handshakeFailed, .commandTimeout:
+                        if attempt == 0 {
+                            attempt += 1
+                            CommandHistory.shared.add("Tesla", "Connection failed · retrying before any command")
+                            try await Task.sleep(for: .milliseconds(350))
+                            continue
+                        }
+                    default: break
+                    }
+                    if failedHandshakes == 2, offerPairing, !verifying,
+                       UIApplication.shared.applicationState == .active,
+                       Date().timeIntervalSince(lastPairingOffer) > 120 {
+                        lastPairingOffer = Date()
+                        if await confirm("Request key-card pairing?", needsPIN: false, pairing: true) != nil {
+                            requestCard = true
+                            continue
+                        }
+                    }
+                    throw error
+                }
+            }
+            if requestCard {
                 try await link.send(.security(.addKey(publicKey: KeyPairFactory.publicKeyBytes(of: key), role: .driver, formFactor: .iosDevice)))
+                guard client === link, connectionEpoch == epoch else { return }
                 awaitingCard = true
-                status = "Approve with your key card at the console, then tap Verify."
+                status = "Approve with your key card, then repeat the gesture or tap Verify."
                 return
             }
             connected = true
@@ -156,7 +215,7 @@ final class VehicleControl: ObservableObject {
                 }
             }
         } catch {
-            guard epoch == connectionEpoch else { return }
+            guard epoch == connectionEpoch, !Task.isCancelled else { return }
             await client?.disconnect()
             client = nil
             report(error)
@@ -164,15 +223,16 @@ final class VehicleControl: ObservableObject {
     }
 
     func profileChanged(_ profile: MappingProfile) {
+        reconnectWhenUnlocked = false
         profileEpoch += 1
         let epoch = profileEpoch
         let usesCar = profile.thumbDial?.target.vehicle == true || profile.indexDial?.target.vehicle == true || profile.middleDial?.target.vehicle == true ||
             profile.mappings.contains { $0.actions.contains { if case .tesla = $0 { return true }; return false } }
         if !usesCar { if connected || working { disconnect() }; return }
-        guard !vin.isEmpty, !connected, !working, !awaitingCard, UIApplication.shared.isProtectedDataAvailable else { return }
+        guard !vin.isEmpty, !connected, !working, !awaitingCard else { return }
         Task {
             guard epoch == profileEpoch else { return }
-            _ = await ensureConnection()
+            _ = await ensureConnection(offerPairing: false)
         }
     }
 
@@ -183,10 +243,17 @@ final class VehicleControl: ObservableObject {
             status = "Connection lost · next command will reconnect"
         case TeslaBLEError.bluetoothUnavailable: status = "Enable Bluetooth and allow Runes access."
         case TeslaBLEError.scanTimeout: status = "Car not found. Check the VIN and move closer."
-        case TeslaBLEError.handshakeFailed: status = "Key not accepted. Verify approval in the car."
+        case TeslaBLEError.handshakeFailed:
+            connected = false
+            status = "Could not establish a session. Check the key in the car."
+        case TeslaBLEError.connectionFailed, TeslaBLEError.fetchFailed:
+            connected = false
+            status = "Session unavailable · next gesture will reconnect"
         case TeslaBLEError.keychain: status = "Unlock iPhone to access your key."
         case TeslaBLEError.commandRejected: status = "Vehicle declined this action."
-        case TeslaBLEError.commandTimeout: status = "Response timed out. Check the car before retrying."
+        case TeslaBLEError.commandTimeout:
+            connected = false
+            status = "Response timed out. Check the car before retrying."
         default: status = "Could not complete the request. Check the car and reconnect."
         }
     }
@@ -206,14 +273,17 @@ final class VehicleControl: ObservableObject {
     }
 
     // Do not queue access commands for a later unlock. PINs live only in this request.
-    private func confirm(_ title: String, needsPIN: Bool) async -> String? {
+    private func confirm(_ title: String, needsPIN: Bool, pairing: Bool = false) async -> String? {
         let app = UIApplication.shared
         guard app.applicationState == .active,
               let scene = app.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }),
               var presenter = scene.keyWindow?.rootViewController else { return nil }
         while let top = presenter.presentedViewController { presenter = top }
         guard !(presenter is UIAlertController), !presenter.isBeingDismissed else { return nil }
-        let alert = UIAlertController(title: title, message: "Send to Tesla ending in \(vin.suffix(6))? Check the vehicle and surroundings first.", preferredStyle: .alert)
+        let explanation = pairing
+            ? "Two saved-key connections failed. While parked, request driver access for the existing key on Tesla ending in \(vin.suffix(6)). Approve with your key card. The original command will not run."
+            : "Send to Tesla ending in \(vin.suffix(6))? Check the vehicle and surroundings first."
+        let alert = UIAlertController(title: title, message: explanation, preferredStyle: .alert)
         if needsPIN {
             alert.addTextField { field in
                 field.isSecureTextEntry = true
@@ -224,14 +294,14 @@ final class VehicleControl: ObservableObject {
         var result: String?
         var done = false
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done = true })
-        alert.addAction(UIAlertAction(title: "Send", style: .default) { [weak alert] _ in
+        alert.addAction(UIAlertAction(title: pairing ? "Request pairing" : "Send", style: .default) { [weak alert] _ in
             result = alert?.textFields?.first?.text ?? ""
             done = true
         })
         presenter.present(alert, animated: true)
         defer { if !done { alert.dismiss(animated: false) } }
         for _ in 0..<150 {
-            guard app.applicationState == .active, connected, !Task.isCancelled else { return nil }
+            guard app.applicationState == .active, pairing || connected, !Task.isCancelled else { return nil }
             if done {
                 guard let result, !needsPIN || result.range(of: "^[0-9]{4}$", options: .regularExpression) != nil else { return nil }
                 return result
@@ -447,7 +517,7 @@ struct TeslaSettings: View {
                     }
                 }
             } header: { Text("Model Y · Bluetooth") } footer: {
-                Text("Pair while parked. Approve the new driver key in the car. To revoke access, remove this key in the vehicle’s Locks settings. Switching to Car or using a Tesla action or dial reconnects automatically. Unlock your phone for a new connection.")
+                Text("Pair while parked. Approve the new driver key in the car. To revoke access, remove this key in the vehicle’s Locks settings. Switching to Car or using a Tesla action or dial reconnects automatically. If needed, unlock to reconnect and repeat the gesture. After two failed handshakes, a foreground gesture can offer pairing with the existing key.")
             }
             Section {
                 Picker("Driver dial", selection: $car.zones) {

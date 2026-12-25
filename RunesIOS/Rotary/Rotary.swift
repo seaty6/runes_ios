@@ -6,33 +6,45 @@ import UIKit
 enum ShortcutDelivery {
     static let identifier = "runes.pending.shortcut"
 
-    static func send(_ name: String, input: String? = nil) async -> Bool {
+    static func send(_ name: String, input: String? = nil, route: ShortcutRoute) async -> Bool {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return false }
         let request = ShortcutRequest(name: clean, value: nil, input: input)
         let center = UNUserNotificationCenter.current()
-        center.removeDeliveredNotifications(withIdentifiers: [identifier])
-        if UIApplication.shared.applicationState == .active, let url = request.url,
-           await UIApplication.shared.open(url) {
-            CommandHistory.shared.add("Command", "Handed off to Shortcuts")
-            return true
+        let active = UIApplication.shared.applicationState == .active
+        let enabled = UserDefaults.standard.bool(forKey: ShortcutBridge.preference)
+        var delivery = route.resolved(active: active, bridgeEnabled: enabled)
+        if delivery == .direct {
+            if active, let url = request.url, await UIApplication.shared.open(url) {
+                CommandHistory.shared.add("Command", "Handed off to Shortcuts")
+                return true
+            }
+            guard route == .automatic else { return false }
+            delivery = route.resolved(active: false, bridgeEnabled: enabled)
         }
-        if UserDefaults.standard.bool(forKey: ShortcutBridge.preference) {
-            return await ShortcutBridge.shared.post(request)
+        if delivery == .bridge {
+            return await ShortcutBridge.shared.post(request, explicit: route == .bridge)
         }
+        let id = identifier + "." + UUID().uuidString
         let note = UNMutableNotificationContent()
-        note.title = "Run Shortcut"
-        note.body = "Tap to open Shortcuts and run “\(clean)”"
-        guard let payload = try? JSONEncoder().encode(request) else { return false }
-        note.userInfo = ["shortcut": payload]
+        if delivery == .named {
+            guard input?.isEmpty != false else { return false }
+            note.title = ShortcutRoute.trigger(clean)
+            note.body = "Dedicated Shortcut trigger"
+        } else {
+            note.title = "Run Shortcut"
+            note.body = "Tap to open Shortcuts and run “\(clean)”"
+            guard let payload = try? JSONEncoder().encode(request) else { return false }
+            note.userInfo = ["shortcut": payload]
+        }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             CommandHistory.shared.add("Command", "Shortcut needs notification permission")
             return false
         }
-        do { try await center.add(UNNotificationRequest(identifier: identifier, content: note, trigger: nil)) }
+        do { try await center.add(UNNotificationRequest(identifier: id, content: note, trigger: nil)) }
         catch { return false }
-        CommandHistory.shared.add("Command", "Shortcut queued for notification tap")
+        CommandHistory.shared.add("Command", delivery == .named ? "Dedicated trigger posted" : "Shortcut queued for notification tap")
         return true
     }
 
@@ -332,16 +344,16 @@ final class ShortcutBridge: ObservableObject {
         remove(queue.items)
         queue = BridgeQueue()
         save()
-        record("Disabled · requests cleared")
+        record("Requests cleared")
     }
 
-    func post(_ request: ShortcutRequest, test: Bool = false) async -> Bool {
+    func post(_ request: ShortcutRequest, test: Bool = false, explicit: Bool = false) async -> Bool {
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             record("Allow notifications for Runes in iOS Settings")
             return false
         }
-        guard UserDefaults.standard.bool(forKey: Self.preference) else { return false }
+        guard explicit || UserDefaults.standard.bool(forKey: Self.preference) else { return false }
         prune()
         let due = Date().addingTimeInterval(test ? 10 : 0)
         guard let item = queue.enqueue(request, due: due, test: test) else {
@@ -369,8 +381,7 @@ final class ShortcutBridge: ObservableObject {
 
     func claim(id: String? = nil) -> BridgeQueue.Item? {
         prune()
-        guard UserDefaults.standard.bool(forKey: Self.preference),
-              let item = queue.claim(at: Date(), id: id) else { return nil }
+        guard let item = queue.claim(at: Date(), id: id) else { return nil }
         save()
         remove([item])
         let ms = max(0, Int(Date().timeIntervalSince(item.due) * 1000))
@@ -409,14 +420,14 @@ struct ShortcutBridgeSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Use notification bridge", isOn: $enabled)
+                Toggle("Bridge automatic actions", isOn: $enabled)
                     .onChange(of: enabled) { _, on in
                         if on { MappingStore.shared.requestNotificationPermission() }
-                        else { bridge.reset() }
                     }
-                if enabled { Text(bridge.status).font(.callout).foregroundStyle(.secondary) }
+                Text(bridge.status).font(.callout).foregroundStyle(.secondary)
+                Button("Clear pending requests", role: .destructive) { bridge.reset() }
             } footer: {
-                Text("For iOS 27 and later. Runes sends a silent notification when a gesture requests a Shortcut in the background. Foreground gestures still open Shortcuts directly.")
+                Text("On iOS 27 or later this sets the background default for Automatic. Explicit delivery choices on each action take precedence. Clearing requests cancels pending handoffs.")
             }
             Section("1 · Create one automation in Shortcuts") {
                 Text("Choose When I Receive a Notification. Select Runes and filter Title to Runes Bridge. Allow it to run automatically, including while locked.")
@@ -425,8 +436,8 @@ struct ShortcutBridgeSettings: View {
             }
             Section("2 · Verify the bridge") {
                 Button("Schedule test in 10 seconds") {
-                    Task { _ = await bridge.post(ShortcutRequest(name: "", value: nil), test: true) }
-                }.disabled(!enabled)
+                    Task { _ = await bridge.post(ShortcutRequest(name: "", value: nil), test: true, explicit: true) }
+                }
                 Text("Lock your phone, wait 20 seconds without tapping, then return here. Look for Test acknowledged. This checks the automation round trip without running a mapped action.")
             }
             Section("3 · Connect your shortcuts") {
